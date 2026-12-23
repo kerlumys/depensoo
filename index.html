@@ -291,6 +291,22 @@ body{font-family:'Nunito',sans-serif;background:var(--cream);color:var(--ink);mi
 /* Toast */
 .toast{position:fixed;bottom:20px;right:20px;background:var(--ink);color:#fff;padding:10px 16px;border-radius:var(--rsm);font-size:13px;font-weight:600;z-index:9999;opacity:0;transform:translateY(8px);transition:all .25s;pointer-events:none;max-width:280px}
 .toast.on{opacity:1;transform:translateY(0)}
+.undo-bar{position:fixed;bottom:20px;left:50%;transform:translate(-50%,12px);background:var(--ink);color:#fff;padding:9px 10px 9px 16px;border-radius:var(--rsm);font-size:13px;font-weight:600;z-index:10000;opacity:0;pointer-events:none;transition:all .25s;display:flex;align-items:center;gap:12px;max-width:92vw;box-shadow:0 6px 20px rgba(0,0,0,.25)}
+.undo-bar.on{opacity:1;pointer-events:auto;transform:translate(-50%,0)}
+.undo-bar button{background:#fff;color:var(--ink);border:none;border-radius:6px;padding:5px 12px;font-weight:800;font-size:12px;cursor:pointer;font-family:inherit}
+.tx-note{font-size:11px;color:var(--ink2);font-style:italic;margin-top:2px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word;overflow-wrap:anywhere}
+.tx-badge{display:inline-block;font-size:10px;font-weight:700;padding:1px 6px;border-radius:20px;margin-left:4px;background:#FFFAF0;color:#C05621;border:1px solid #FBD38D}
+.ann-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%}
+.main{min-width:0}
+.set-sec,.tx-box{min-width:0;max-width:100%}
+.ann-tbl{border-collapse:collapse;font-size:11px;min-width:100%}
+.ann-tbl th,.ann-tbl td{padding:6px 7px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--border)}
+.ann-tbl th{font-size:10px;text-transform:uppercase;letter-spacing:.5px;color:var(--ink3);font-weight:700}
+.ann-tbl td:first-child,.ann-tbl th:first-child{text-align:left;position:sticky;left:0;background:var(--white);z-index:1}
+.ann-tbl tr.ann-pk td{color:var(--ink2);font-size:10.5px}
+.ann-tbl tr.ann-tot td{font-weight:800;border-top:2px solid var(--border)}
+.ann-over{color:var(--red)!important;font-weight:700}
+.cmp-up{color:var(--red);font-weight:700}.cmp-down{color:var(--sage);font-weight:700}
 
 /* Loading spinner */
 .loader{position:fixed;inset:0;background:var(--cream);z-index:999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px}
@@ -695,6 +711,7 @@ body.dark .fc{background:#2A5248;}
 .imp-auto{font-size:10px;padding:2px 6px;border-radius:20px;background:var(--sage-l);color:var(--sage);font-weight:700;flex-shrink:0}
 .imp-tx-item{padding:8px 4px;border-bottom:1px solid var(--border);transition:opacity .15s}
 .imp-tx-item.excl{opacity:.3}
+.imp-tx-item.imp-unk:not(.excl){background:#FFFAF0;box-shadow:inset 3px 0 0 #DD6B20}
 .imp-tx-line1{display:flex;align-items:center;gap:8px;margin-bottom:4px}
 .imp-tx-line2{display:flex;align-items:center;gap:8px;margin-left:26px}
 .imp-tx-name{flex:1;font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -739,6 +756,9 @@ input, select, textarea { font-size: 16px !important; }
       style="width:100%;padding:13px;background:var(--sage);color:#fff;border:none;border-radius:var(--r);font-family:'Nunito',sans-serif;font-size:15px;font-weight:700;cursor:pointer;transition:background .15s"
       onmouseover="this.style.background='#4A6B5E'" onmouseout="this.style.background='var(--sage)'">
       Déverrouiller →
+    </button>
+    <button id="lock-bio" onclick="doBioUnlock()" style="display:none;width:100%;margin-top:10px;padding:13px;background:var(--white);color:var(--sage);border:1.5px solid var(--sage);border-radius:var(--r);font-family:'Nunito',sans-serif;font-size:15px;font-weight:700;cursor:pointer">
+      🔓 Face ID / Touch ID
     </button>
     <div id="lock-attempts" style="font-size:11px;color:var(--ink3);text-align:center;margin-top:10px"></div>
     <button onclick="openForgotPwd()" style="display:block;width:100%;margin-top:14px;background:none;border:none;font-family:'Nunito',sans-serif;font-size:12px;color:var(--ink3);cursor:pointer;text-decoration:underline;transition:color .15s" onmouseover="this.style.color='var(--sage)'" onmouseout="this.style.color='var(--ink3)'">Mot de passe oublié ?</button>
@@ -1239,7 +1259,10 @@ async function cryptEncrypt(obj, pwd) {
   const ct   = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, _ENC.encode(JSON.stringify(obj)));
   const buf  = new Uint8Array(28 + ct.byteLength);
   buf.set(salt, 0); buf.set(iv, 16); buf.set(new Uint8Array(ct), 28);
-  return 'A2:' + btoa(String.fromCharCode.apply(null, buf));
+  // Par blocs : passer tout le tableau d'un coup dépasse la limite d'arguments du navigateur dès ~65 000 octets (Safari)
+  let bin = '';
+  for (let i = 0; i < buf.length; i += 8192) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 8192));
+  return 'A2:' + btoa(bin);
 }
 
 // ── DÉCHIFFREMENT ────────────────────────────────────
@@ -1378,14 +1401,13 @@ let _sessionPwd = null;
 let _lastActivity = Date.now();
 const SESSION_TIMEOUT = 15 * 60 * 1000;
 
-function _resetActivity() { _lastActivity = Date.now(); }
+// Contrôler le délai AVANT de le remettre à zéro : au retour d'arrière-plan, le premier toucher
+// ne doit pas annuler un verrouillage déjà dû (iOS suspend les minuteries).
+function _resetActivity() { _checkTimeout(); _lastActivity = Date.now(); }
+document.addEventListener('visibilitychange', function() { if (!document.hidden) _checkTimeout(); });
 function _checkTimeout() {
   if (_sessionPwd && Date.now() - _lastActivity > SESSION_TIMEOUT) {
-    _sessionPwd = null;
-    if (typeof S !== 'undefined') S = null;
-    document.getElementById('app').classList.add('hidden');
-    const lockEl = document.getElementById('screen-lock');
-    if (lockEl) lockEl.classList.remove('hidden');
+    lockApp();
     console.warn('Session expirée — verrouillage automatique');
   }
 }
@@ -1394,15 +1416,41 @@ function _checkTimeout() {
 });
 setInterval(_checkTimeout, 30000);
 
-async function saveS() {
-  if (!S || !_sessionPwd) return;
-  try {
-    // Jamais de fallback en clair — on lève une erreur plutôt que d'exposer les données
-    const enc = await cryptEncrypt(S, _sessionPwd);
+// Les sauvegardes passent une par une : deux écritures simultanées pourraient finir dans le désordre.
+let _saveQueue = Promise.resolve();
+let _pwdSwap = null; // pendant un changement de mot de passe : { from, to }
+function saveS() {
+  if (!S || !_sessionPwd) return Promise.resolve(false);
+  const state = S, pwd = _sessionPwd; // gardés même si l'app se verrouille entre-temps
+  _saveQueue = _saveQueue.then(async function() {
+    try {
+      // Jamais de fallback en clair — on lève une erreur plutôt que d'exposer les données
+      const enc = await cryptEncrypt(state, _pwdSwap && _pwdSwap.from === pwd ? _pwdSwap.to : pwd);
+      localStorage.setItem(LS_STATE, enc);
+      return true;
+    } catch(e) {
+      toast('⚠ Erreur de sauvegarde. Exportez une sauvegarde JSON pour ne pas perdre vos données.');
+      return false;
+    }
+  });
+  return _saveQueue;
+}
+// Change le mot de passe : données et empreinte sont remplacées ensemble, ou pas du tout.
+function changeStoredPwd(neo) {
+  const state = S, from = _sessionPwd;
+  if (!state || !from) return Promise.reject(new Error('Session verrouillée'));
+  const job = _saveQueue.then(async function() {
+    const to = _buildSessionPwd(neo), hash = await hashPwd(neo), enc = await cryptEncrypt(state, to);
+    const old = localStorage.getItem(LS_STATE);
     localStorage.setItem(LS_STATE, enc);
-  } catch(e) {
-    toast('⚠ Erreur de sauvegarde. Exportez une sauvegarde JSON pour ne pas perdre vos données.');
-  }
+    try { setMeta({ pwd_hash: hash }); }
+    catch(e) { if (old !== null) localStorage.setItem(LS_STATE, old); throw e; }
+    if (_sessionPwd === from) _sessionPwd = to;
+    _pwdSwap = { from: from, to: to };
+    _saveQueue = _saveQueue.then(function() { _pwdSwap = null; });
+  });
+  _saveQueue = job.catch(function() {});
+  return job;
 }
 
 async function loadS() {
@@ -1570,6 +1618,22 @@ function spentMap(txs) {
   txs.filter(function(t) { return t.type !== 'income'; }).forEach(function(t) { m[t.cat] = (m[t.cat] || 0) + t.amount; });
   return m;
 }
+// ── REPORT DU RESTE (S.rollover = 1er cycle 'AAAA-MM' dont le reste est reporté ; null = désactivé) ──
+// Reste reporté sur le cycle `key` pour la catégorie `bk` = cumul (budget − dépensé) des cycles précédents depuis S.rollover.
+function carryOf(bk, key) {
+  if (!S || !S.rollover || !key || key <= S.rollover) return 0;
+  var b = buckets().find(function(x){ return x.key === bk; }); if (!b) return 0;
+  var c = 0, m = S.rollover, guard = 0;
+  while (m < key && guard++ < 240) {
+    var txs = txOfM(m);
+    var inc = getIncomeForMonth(m) + txs.filter(function(t){ return t.type === 'income'; }).reduce(function(s,t){ return s + t.amount; }, 0);
+    c += inc * b.pct / 100 - (spentMap(txs)[bk] || 0);
+    m = nextM(m);
+  }
+  return Math.round(c * 100) / 100;
+}
+// Budget d'une catégorie pour le cycle en cours (avec le report s'il est activé)
+function bAlloc(b, totalIn) { return totalIn * (b.pct / 100) + carryOf(b.key, curKey()); }
 // Revenu du mois (historique ou défaut)
 function getIncomeForMonth(key) {
   if (S && S.incomeHistory && S.incomeHistory[key] !== undefined) return S.incomeHistory[key];
@@ -1744,7 +1808,7 @@ function rHist() {
   // Filtrage
   let txs = allTxForMonth.slice();
   if (hFilter !== 'all') txs = txs.filter(function(t){return hFilter==='income' ? t.type==='income' : t.cat===hFilter;});
-  if (hSearch) txs = txs.filter(function(t){return t.name.toLowerCase().includes(hSearch.toLowerCase());});
+  if (hSearch) txs = txs.filter(function(t){return (t.name + ' ' + (t.note || '')).toLowerCase().includes(hSearch.toLowerCase());});
   txs = txs.sort(function(a,b){return b.date.localeCompare(a.date);});
 
   const rows = txs.length ? txs.map(rTxRow).join('') :
@@ -1856,7 +1920,13 @@ function saveB(){
 // ═══════════════════════════════════════════════════
 // TX ACTIONS
 // ═══════════════════════════════════════════════════
-function catOpts(){return '<option value="__income__">💵 Revenu</option>'+buckets().map(function(b){return '<option value="'+b.key+'">'+esc(b.lbl)+'</option>';}).join('');}
+function catOpts(){return '<option value="__income__">💵 Revenu</option>'+buckets().map(function(b){return '<option value="'+b.key+'">'+esc(b.lbl)+'</option>'+pocketsOf(b.key).map(function(p){return '<option value="'+b.key+'::'+p.id+'">\u00a0\u00a0\u00a0↳ '+esc(p.name)+'</option>';}).join('');}).join('');}
+// ── SOUS-POCHES ──────────────────────────────────────
+// S.pockets[méthode][clé catégorie] = [{id, name, amt}] · transaction.pk = id de la poche (facultatif)
+function pocketsOf(bk){return (S&&S.pockets&&S.pockets[S.method]&&S.pockets[S.method][bk])||[];}
+function splitCat(v){v=String(v||'');var i=v.indexOf('::');return i<0?{cat:v,pk:null}:{cat:v.slice(0,i),pk:v.slice(i+2)};}
+function catVal(t){return t.pk&&pocketsOf(t.cat).some(function(p){return p.id===t.pk;})?t.cat+'::'+t.pk:t.cat;}
+function pocketName(t){if(!t.pk)return '';var p=pocketsOf(t.cat).find(function(x){return x.id===t.pk;});return p?p.name:'';}
 function fillP(cat){const c=document.getElementById('qa-c');if(c){c.value=cat;const n=document.getElementById('qa-n');if(n)n.focus();}}
 function onQaCatChange(){
   var cat=(document.getElementById('qa-c')||{}).value;
@@ -1873,9 +1943,10 @@ function onQaCatChange(){
 function addTx(){
   const name=(document.getElementById('qa-n')||{value:''}).value.trim();
   const amount=parseFloat(((document.getElementById('qa-a')||{value:''}).value).replace(',','.'));
-  const cat=(document.getElementById('qa-c')||{value:''}).value||buckets()[0].key;
+  const _sc=splitCat((document.getElementById('qa-c')||{value:''}).value||buckets()[0].key);
+  const cat=_sc.cat;
   const dispatch=(document.getElementById('qa-dispatch')||{}).checked;
-  const date=new Date().toISOString().slice(0,10);
+  const date=_todayISO();
   if(!name){toast('⚠ Description requise');return;}
   if(!(amount>0)){toast('⚠ Montant invalide');return;}
   if(cat==='__income__'){
@@ -1892,7 +1963,9 @@ function addTx(){
       toast('💵 Revenu '+fmt(amount)+' enregistré ✓');
     }
   } else {
-    S.transactions.push({id:uid(),name:name,amount:amount,cat:cat,date:date,type:'expense'});
+    const _tx={id:uid(),name:name,amount:amount,cat:cat,date:date,type:'expense'};
+    if(_sc.pk)_tx.pk=_sc.pk;
+    S.transactions.push(_tx);
     toast(name+' — '+fmt(amount)+' ajouté ✓');
   }
   saveS();
@@ -1910,10 +1983,23 @@ function addRevenu(){
   const amtStr=prompt('Montant ?','');if(!amtStr)return;
   const amount=parseFloat(amtStr.replace(',','.').replace(/\s/g,''));
   if(!(amount>0)){toast('Montant invalide');return;}
-  S.transactions.push({id:uid(),name:name,amount:amount,cat:buckets().slice(-1)[0].key||'b1',date:new Date().toISOString().slice(0,10),type:'income'});
+  S.transactions.push({id:uid(),name:name,amount:amount,cat:buckets().slice(-1)[0].key||'b1',date:_todayISO(),type:'income'});
   saveS();render();toast('Revenu ajouté ✓');
 }
-function delTx(id){S.transactions=S.transactions.filter(function(t){return t.id!==id;});saveS();render();toast('Supprimé');}
+function delTx(id){impSeenInit();S.transactions=S.transactions.filter(function(t){return t.id!==id;});saveS();render();toast('Supprimé');}
+// ── ANTI-DOUBLON IMPORT ──────────────────────────────
+// S.impSeen['date|libellé|montant'] = nombre de lignes identiques déjà importées.
+// Survit aux modifications, répartitions et suppressions des transactions.
+function impKey(date,name,amount){return date+'|'+String(name).trim().toLowerCase()+'|'+Number(amount).toFixed(2);}
+function impSeenInit(){
+  if(!S)return {};
+  if(!S.impSeen){
+    // Première utilisation : on part des transactions existantes (même règle qu'avant)
+    S.impSeen={};
+    (S.transactions||[]).forEach(function(t){var k=impKey(t.date,t.name,t.amount);S.impSeen[k]=(S.impSeen[k]||0)+1;});
+  }
+  return S.impSeen;
+}
 
 // ═══════════════════════════════════════════════════
 // EXPORT
@@ -1923,7 +2009,7 @@ function expCSV(){
   const bkts=buckets(),rows=[['Date','Description','Catégorie','Type','Montant']];
   S.transactions.forEach(function(t){
     const b=bkts.find(function(x){return x.key===t.cat;});
-    rows.push([t.date,t.name,t.type==='income'?'Revenu':(b?b.lbl:'Autre'),t.type==='income'?'Revenu':'Dépense',t.amount.toString().replace('.',',')]);
+    rows.push([t.date,/^[=+\-@\t\r]/.test(t.name)?"'"+t.name:t.name,t.type==='income'?'Revenu':(b?b.lbl:'Autre'),t.type==='income'?'Revenu':'Dépense',t.amount.toString().replace('.',',')]);
   });
   const csv=rows.map(function(r){return r.map(function(v){return '"'+String(v).replace(/"/g,'""')+'"';}).join(';');}).join('\n');
   dl('depensoo_export.csv','\uFEFF'+csv,'text/csv;charset=utf-8');toast('CSV exporté ✓');
@@ -1979,6 +2065,13 @@ function rSettings(){
     '<div class="set-row"><div><div class="set-il">Stockage</div><div class="set-is">localStorage chiffré — données illisibles sans la clé</div></div><div style="font-size:18px">🗄</div></div>' +
     '<div class="set-row"><div><div class="set-il">Changer le mot de passe</div><div class="set-is">Met à jour la clé des exports futurs</div></div>' +
     '<div class="set-ctrl"><button class="bg" onclick="openChangePwdModal()">Modifier</button></div></div>' +
+    (bioSupported() ? (function(){
+      const bm = getMeta();
+      if (bm.bio) return '<div class="set-row"><div><div class="set-il">Face ID / Touch ID</div><div class="set-is">Activé sur cet appareil · le mot de passe reste valable en secours</div></div>' +
+        '<div class="set-ctrl"><button class="bg" onclick="bioDisable()">Désactiver</button></div></div>';
+      return '<div class="set-row"><div><div class="set-il">Face ID / Touch ID</div><div class="set-is">Déverrouiller sans taper le mot de passe · confirme ton mot de passe pour activer</div></div>' +
+        '<div class="set-ctrl"><input type="password" id="bio-pwd" placeholder="Mot de passe" autocomplete="current-password" style="width:130px"><button class="bp" onclick="bioEnable()">' + (bm.bio_pending ? 'Terminer' : 'Activer') + '</button></div></div>';
+    })() : '') +
     
     '<div class="set-sec"><h3>Données</h3>' +
     '<div class="set-row"><div><div class="set-il">Exporter CSV</div><div class="set-is">Transactions en clair (tableur)</div></div><div class="set-ctrl"><button class="bg" onclick="expCSV()">↓ CSV</button></div></div>' +
@@ -2077,12 +2170,11 @@ async function doChangePwd(){
   var hint=document.getElementById('pwd-change-hint');
   if(neo.length<8){if(hint)hint.textContent='Minimum 8 caractères';return;}
   try{
-    var newHash = await hashPwd(neo);
-    setMeta({ pwd_hash: newHash });
-    _sessionPwd = _buildSessionPwd(neo);
-    await saveS();
+    await changeStoredPwd(neo);
     closeChangePwdModal();
-    toast('Mot de passe modifié ✓');
+    const hadBio = !!getMeta().bio;
+    if (hadBio) bioDisable(true);
+    toast(hadBio ? 'Mot de passe modifié ✓ — réactive Face ID / Touch ID dans Réglages' : 'Mot de passe modifié ✓');
     render();
   }catch(e){if(hint)hint.textContent='Erreur : '+e.message;}
 }
@@ -2522,6 +2614,10 @@ async function doUnlock() {
   }
 
   // Mot de passe correct
+  await _completeUnlock(pwd, meta);
+}
+
+async function _completeUnlock(pwd, meta) {
   _lockAttempts = 0;
   _sessionPwd = _buildSessionPwd(pwd);
   _lastActivity = Date.now();
@@ -2532,7 +2628,15 @@ async function doUnlock() {
     setMeta({ pwd_hash: newHash });
   }
 
+  await _saveQueue; // une sauvegarde lancée juste avant le verrouillage doit être terminée
   const saved = await loadS();
+  if (!saved && localStorage.getItem(LS_STATE)) {
+    // Des données existent mais sont illisibles : ne surtout pas ouvrir un budget vide qui les écraserait
+    _sessionPwd = null;
+    const m = document.getElementById('lock-msg');
+    if (m) { m.textContent = 'Données illisibles sur cet appareil. Rien n\'a été effacé : restaure une sauvegarde via « Mot de passe oublié ? ».'; m.className = 'pin-msg err'; }
+    return;
+  }
   S = saved || mkDefault();
   if (!S.viewMonth) S.viewMonth = curKey();
   Object.keys(MM).forEach(function(id) {
@@ -2554,6 +2658,12 @@ function lockApp() {
   _sessionPwd = null;
   S = null;
   _lockAttempts = 0;
+  // Fermer les fenêtres ouvertes et vider les montants affichés : rien ne doit rester par-dessus le verrou
+  document.querySelectorAll('.modal-bg').forEach(function(m) { m.classList.add('hidden'); });
+  ['modal-change-pwd', 'modal-pdf-report'].forEach(function(id) { const m = document.getElementById(id); if (m) m.style.display = 'none'; });
+  ['main', 'pdf-report-content', 'sb-income-history'].forEach(function(id) { const m = document.getElementById(id); if (m) m.innerHTML = ''; });
+  if (typeof bioOfferClose === 'function') bioOfferClose();
+  if (typeof hideUndo === 'function') hideUndo();
   // Effacer le champ mot de passe
   const pwdEl = document.getElementById('lock-pwd');
   if (pwdEl) pwdEl.value = '';
@@ -2564,7 +2674,118 @@ function lockApp() {
   // Masquer l'app et afficher l'écran de verrouillage
   document.getElementById('app').classList.add('hidden');
   document.getElementById('screen-lock').classList.remove('hidden');
+  _bioRefreshLockBtn();
   setTimeout(function(){ const p = document.getElementById('lock-pwd'); if(p) p.focus(); }, 100);
+}
+
+// ═══════════════════════════════════════════════════
+// DÉVERROUILLAGE FACE ID / TOUCH ID — WebAuthn + extension PRF
+// La passkey de l'appareil fournit un secret de 32 octets (PRF), protégé par la puce
+// sécurisée et libéré seulement après Face ID / Touch ID. Ce secret chiffre (AES-GCM 256)
+// le mot de passe, stocké ainsi dans meta.bio. Les données restent chiffrées avec le mot
+// de passe comme avant : le mot de passe reste toujours valable en secours.
+// ═══════════════════════════════════════════════════
+const BIO_INFO = 'depensoo-bio-v1';
+function bioSupported() {
+  try { return !_IS_RN && !!(window.isSecureContext && window.PublicKeyCredential && navigator.credentials); }
+  catch (e) { return false; }
+}
+function _b64e(buf) { const a = new Uint8Array(buf); let s = ''; for (let i = 0; i < a.length; i++) s += String.fromCharCode(a[i]); return btoa(s); }
+function _b64d(str) { const bin = atob(str), a = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i); return a; }
+async function _bioKey(prfOut) {
+  const base = await crypto.subtle.importKey('raw', prfOut, 'HKDF', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: _ENC.encode(BIO_INFO) },
+    base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+async function _bioPrf(credB64, saltB64) {
+  const a = await navigator.credentials.get({ publicKey: {
+    challenge: crypto.getRandomValues(new Uint8Array(32)),
+    allowCredentials: [{ type: 'public-key', id: _b64d(credB64) }],
+    userVerification: 'required', timeout: 60000,
+    extensions: { prf: { eval: { first: _b64d(saltB64) } } }
+  }});
+  const ext = a.getClientExtensionResults() || {};
+  if (!(ext.prf && ext.prf.results && ext.prf.results.first)) throw new Error('PRF indisponible');
+  return ext.prf.results.first;
+}
+function _bioRefreshLockBtn() {
+  const btn = document.getElementById('lock-bio');
+  if (btn) btn.style.display = (bioSupported() && getMeta().bio) ? 'block' : 'none';
+}
+async function bioEnable() {
+  const inp = document.getElementById('bio-pwd');
+  const pwd = inp ? inp.value : '';
+  if (!pwd) { toast('Entre ton mot de passe pour activer Face ID / Touch ID'); return; }
+  const r = await _bioActivate(pwd);
+  if (r !== 'fail') render();
+}
+// Active Face ID / Touch ID avec ce mot de passe. Renvoie 'ok', 'again' (passkey créée, 2e appui nécessaire) ou 'fail'.
+async function _bioActivate(pwd) {
+  const meta = getMeta();
+  let pend = meta.bio_pending || null, out = null;
+  try {
+    if (!pend) {
+      // Créer la passkey directement sur le clic (exigence iOS)
+      const salt = crypto.getRandomValues(new Uint8Array(32));
+      const cred = await navigator.credentials.create({ publicKey: {
+        rp: { name: 'Dépensoo' },
+        user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'Dépensoo', displayName: 'Dépensoo' },
+        challenge: crypto.getRandomValues(new Uint8Array(32)),
+        pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+        authenticatorSelection: { authenticatorAttachment: 'platform', residentKey: 'preferred', userVerification: 'required' },
+        timeout: 60000,
+        extensions: { prf: { eval: { first: salt } } }
+      }});
+      const ext = cred.getClientExtensionResults() || {};
+      if (ext.prf && ext.prf.enabled === false) { toast('⚠ Ce navigateur ne permet pas le déverrouillage Face ID / Touch ID'); return 'fail'; }
+      pend = { cred: _b64e(cred.rawId), salt: _b64e(salt) };
+      if (ext.prf && ext.prf.results && ext.prf.results.first) out = ext.prf.results.first;
+      else setMeta({ bio_pending: pend });
+    }
+    if (!out) {
+      try { out = await _bioPrf(pend.cred, pend.salt); }
+      catch (e) {
+        if (!meta.bio_pending && e && e.name === 'NotAllowedError') { toast('Passkey créée — appuie encore une fois pour terminer'); return 'again'; }
+        throw e;
+      }
+    }
+    if (!(await verifyPwd(pwd, getMeta().pwd_hash))) { toast('⚠ Mot de passe incorrect'); return 'fail'; }
+    const key = await _bioKey(out);
+    const iv  = crypto.getRandomValues(new Uint8Array(12));
+    const ct  = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv }, key, _ENC.encode(pwd));
+    const buf = new Uint8Array(12 + ct.byteLength); buf.set(iv, 0); buf.set(new Uint8Array(ct), 12);
+    setMeta({ bio: { v: 1, cred: pend.cred, salt: pend.salt, wrap: _b64e(buf) }, bio_pending: null });
+    toast('Face ID / Touch ID activé ✓');
+    return 'ok';
+  } catch (e) {
+    toast('⚠ Activation impossible (' + ((e && e.name) || 'erreur') + ')');
+    return 'fail';
+  }
+}
+function bioDisable(silent) {
+  setMeta({ bio: null, bio_pending: null });
+  _bioRefreshLockBtn();
+  if (!silent) { toast('Face ID / Touch ID désactivé'); render(); }
+}
+async function doBioUnlock() {
+  const meta = getMeta(), b = meta.bio;
+  const msg = document.getElementById('lock-msg');
+  if (!b) return;
+  try {
+    const out = await _bioPrf(b.cred, b.salt);
+    const key = await _bioKey(out);
+    const buf = _b64d(b.wrap);
+    const pwd = _DEC.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: buf.slice(0, 12) }, key, buf.slice(12)));
+    if (!(await verifyPwd(pwd, meta.pwd_hash))) {
+      // Le mot de passe a changé depuis l'activation (import, réinitialisation…) : on désactive
+      bioDisable(true);
+      if (msg) { msg.textContent = 'Face ID / Touch ID à réactiver — entre ton mot de passe'; msg.className = 'pin-msg err'; }
+      return;
+    }
+    await _completeUnlock(pwd, meta);
+  } catch (e) {
+    if (msg) { msg.textContent = 'Face ID / Touch ID non validé — utilise ton mot de passe'; msg.className = 'pin-msg err'; }
+  }
 }
 
 window.addEventListener('DOMContentLoaded', async function() {
@@ -2583,6 +2804,7 @@ window.addEventListener('DOMContentLoaded', async function() {
   } else {
     // Profil existant — écran de verrouillage
     document.getElementById('screen-lock').classList.remove('hidden');
+    _bioRefreshLockBtn();
     setTimeout(function(){ const p = document.getElementById('lock-pwd'); if(p) p.focus(); }, 100);
     // Vérifier si les CGU ont été mises à jour (bandeau ou modal — CGU art. 9)
     setTimeout(function(){ checkCguUpdate(); }, 500);
@@ -2864,13 +3086,17 @@ async function doImport() {
 <div class="modal-bg hidden" id="modal-rec">
   <div class="modal">
     <h3>🔁 Nouvelle récurrence</h3>
-    <p>Cette dépense sera automatiquement ajoutée chaque mois.</p>
+    <p>Cette dépense sera automatiquement ajoutée à chaque échéance.</p>
     <input type="hidden" id="rec-id">
     <label class="form-lbl">Description</label>
     <input type="text" id="rec-name" placeholder="ex: Loyer, Netflix…" style="margin-bottom:8px">
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
       <div><label class="form-lbl">Montant</label><input type="number" id="rec-amount" placeholder="0.00" min="0" step="0.01"></div>
       <div><label class="form-lbl">Jour du mois (1–28)</label><input type="number" id="rec-day" value="1" min="1" max="28"></div>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
+      <div><label class="form-lbl">Fréquence</label><select id="rec-freq" onchange="recFreqChange()" style="width:100%;padding:10px 12px;border:1.5px solid var(--border);border-radius:var(--rsm);font-family:'Nunito',sans-serif;font-size:13px;color:var(--ink);background:var(--white)"><option value="1">Chaque mois</option><option value="3">Tous les 3 mois</option><option value="6">Tous les 6 mois</option><option value="12">Chaque année</option></select></div>
+      <div id="rec-month-wrap" style="display:none"><label class="form-lbl">Mois de la prochaine échéance</label><select id="rec-month" style="width:100%;padding:10px 12px;border:1.5px solid var(--border);border-radius:var(--rsm);font-family:'Nunito',sans-serif;font-size:13px;color:var(--ink);background:var(--white)"><option value="1">Janvier</option><option value="2">Février</option><option value="3">Mars</option><option value="4">Avril</option><option value="5">Mai</option><option value="6">Juin</option><option value="7">Juillet</option><option value="8">Août</option><option value="9">Septembre</option><option value="10">Octobre</option><option value="11">Novembre</option><option value="12">Décembre</option></select></div>
     </div>
     <label class="form-lbl">Catégorie</label>
     <select id="rec-cat" style="width:100%;padding:10px 12px;border:1.5px solid var(--border);border-radius:var(--rsm);font-family:'Nunito',sans-serif;font-size:13px;color:var(--ink);outline:none;margin-bottom:10px;background:var(--white)"></select>
@@ -2939,9 +3165,18 @@ async function doImport() {
         <label class="edit-lbl">Catégorie</label>
         <select id="etx-cat" style="width:100%;padding:10px 12px;border:1.5px solid var(--border);border-radius:var(--rsm);font-family:'Nunito',sans-serif;font-size:13px;color:var(--ink);outline:none;background:var(--white)"></select>
       </div>
+      <div class="edit-full">
+        <label class="edit-lbl">Note (facultatif)</label>
+        <textarea id="etx-note" rows="2" maxlength="300" placeholder="ex : cadeau anniversaire, ticket de caisse…" style="width:100%;padding:9px 12px;border:1.5px solid var(--border);border-radius:var(--rsm);font-family:'Nunito',sans-serif;font-size:13px;color:var(--ink);outline:none;background:var(--white);resize:vertical;box-sizing:border-box"></textarea>
+      </div>
+      <div class="edit-full" id="etx-reimb-row">
+        <label style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink);cursor:pointer"><input type="checkbox" id="etx-reimb" style="width:16px;height:16px;accent-color:var(--sage)">Avancée pour quelqu'un : à me faire rembourser</label>
+      </div>
     </div>
     <div class="modal-btns">
+      <button class="bg" onclick="delEditTx()" style="color:var(--red);margin-right:auto">🗑 Supprimer</button>
       <button class="bg" onclick="closeEditTx()">Annuler</button>
+      <button class="bg" id="etx-split-btn" onclick="openSplitTx()">✂ Répartir</button>
       <button class="bp" onclick="saveEditTx()">Enregistrer</button>
     </div>
   </div>
@@ -3275,7 +3510,7 @@ function rForecast() {
   var key = curKey(), txs = txOfM(key);
   var out = txs.filter(function(t){return t.type!=='income';}).reduce(function(s,t){return s+t.amount;},0);
   var extraIn = txs.filter(function(t){return t.type==='income';}).reduce(function(s,t){return s+t.amount;},0);
-  var totalIn = S.income + extraIn;
+  var totalIn = getIncomeForMonth(key) + extraIn;
   var day = cycleElapsed();
   var daysInMonth = cycleLen(key);
   var daysLeft = daysInMonth - day;
@@ -3296,7 +3531,7 @@ function rAlerts() {
   var sm = spentMap(txs);
   var html = '';
   buckets().forEach(function(b) {
-    var alloc = totalIn * (b.pct / 100);
+    var alloc = bAlloc(b, totalIn);
     var spent = sm[b.key] || 0;
     if (alloc <= 0) return;
     var pct = spent / alloc * 100;
@@ -3319,8 +3554,9 @@ function openEditTx(id) {
   document.getElementById('etx-amount').value = t.amount;
   document.getElementById('etx-date').value = t.date;
   var sel = document.getElementById('etx-cat');
-  sel.innerHTML = '<option value="__income__">💵 Revenu</option>' + catOpts();
-  sel.value = t.type === 'income' ? '__income__' : t.cat;
+  sel.innerHTML = catOpts(); // catOpts() contient déjà l'option « Revenu »
+  sel.value = t.type === 'income' ? '__income__' : catVal(t);
+  var _sb = document.getElementById('etx-split-btn'); if (_sb) _sb.style.display = t.type === 'income' ? 'none' : '';
   document.getElementById('modal-edit-tx').classList.remove('hidden');
   setTimeout(function(){ document.getElementById('etx-name').focus(); }, 80);
 }
@@ -3336,11 +3572,12 @@ function saveEditTx() {
   var name = document.getElementById('etx-name').value.trim();
   var amount = parseFloat(document.getElementById('etx-amount').value);
   var date = document.getElementById('etx-date').value;
-  var cat = document.getElementById('etx-cat').value;
+  var _sc = splitCat(document.getElementById('etx-cat').value), cat = _sc.cat;
   if (!name || !(amount > 0) || !date) { toast('⚠ Champs incomplets'); return; }
+  impSeenInit();
   t.name = name; t.amount = amount; t.date = date;
-  if (cat === '__income__') { t.type = 'income'; t.cat = buckets()[0].key; }
-  else { t.type = 'expense'; t.cat = cat; }
+  if (cat === '__income__') { t.type = 'income'; t.cat = buckets()[0].key; delete t.pk; }
+  else { t.type = 'expense'; t.cat = cat; if (_sc.pk) t.pk = _sc.pk; else delete t.pk; }
   saveS(); closeEditTx(); render(); toast('Transaction modifiée ✓');
 }
 
@@ -3351,10 +3588,12 @@ rTxRow = function(t) {
   var color = isInc ? '#5C7A6E' : (b ? b.c : '#718096');
   var bg    = isInc ? '#E8F0EC' : (b ? colorBg(b.c) : '#EDF2F7');
   var lbl   = isInc ? 'Revenu' : (b ? b.lbl : 'Autre');
+  var _pn   = isInc ? '' : pocketName(t);
+  if (_pn) lbl += ' · ' + _pn;
   return '<div class="tx-row" style="grid-template-columns:30px 1fr auto auto 26px 26px">' +
     '<div class="tx-ico" style="background:' + bg + '">' + (isInc ? '💵' : '•') + '</div>' +
     '<div><div class="tx-name">' + esc(t.name) + '</div>' +
-    '<div style="margin-top:1px"><span class="tx-pill" style="background:' + bg + ';color:' + color + '">' + lbl + '</span></div></div>' +
+    '<div style="margin-top:1px"><span class="tx-pill" style="background:' + bg + ';color:' + color + '">' + esc(lbl) + '</span></div></div>' +
     '<div class="tx-date">' + fmtD(t.date) + '</div>' +
     '<div class="tx-amt ' + (isInc?'inc':'') + '">' + (isInc?'+':'-') + fmt(t.amount) + '</div>' +
     '<button class="tx-del" onclick="openEditTx(\'' + t.id + '\')" title="Modifier" style="color:var(--sage)">✎</button>' +
@@ -3412,14 +3651,15 @@ rDash = function() {
   var totalIn = monthIncome + extraIn, rem = totalIn - out, sm = spentMap(txs), bkts = buckets();
   var cols = Math.min(bkts.length, 4);
   var bcards = bkts.map(function(b) {
-    var alloc = totalIn*(b.pct/100), s=sm[b.key]||0, pct=alloc>0?Math.min(100,s/alloc*100):0, over=s>alloc;
+    var alloc = bAlloc(b, totalIn), s=sm[b.key]||0, pct=alloc>0?Math.min(100,s/alloc*100):0, over=s>alloc, _cr=carryOf(b.key, key);
     return '<div class="bc"><div class="bc-accent" style="background:'+b.c+'"></div>' +
       '<div class="bc-top"><div class="bc-lbl" style="color:'+b.c+'">'+esc(b.lbl)+'</div>' +
       '<span class="bc-badge" style="background:'+colorBg(b.c)+';color:'+b.c+'">'+b.pct+'%</span></div>' +
       '<div class="bc-amts"><span class="bc-spent" style="color:'+(over?'var(--red)':b.c)+'">'+fmt(s)+'</span>' +
       '<span class="bc-alloc">/ '+fmt(alloc)+'</span></div>' +
       '<div class="bc-bar"><div class="bc-fill" style="width:'+pct+'%;background:'+(over?'var(--red)':b.c)+'"></div></div>' +
-      '<div class="bc-rem '+(over?'over':'')+'">'+( over?'⚠ Dépassement '+fmt(Math.abs(alloc-s)):'Reste '+fmt(alloc-s) )+'</div></div>';
+      '<div class="bc-rem '+(over?'over':'')+'">'+( over?'⚠ Dépassement '+fmt(Math.abs(alloc-s)):'Reste '+fmt(alloc-s) )+'</div>' +
+      (_cr ? '<div style="font-size:10px;color:var(--ink3);margin-top:2px">dont report du mois dernier : ' + (_cr > 0 ? '+' : '') + fmt(_cr) + '</div>' : '') + '</div>';
   }).join('');
   var days = cycleElapsed(), daily = days>0?out/days:0;
   var nbTx = txs.filter(function(t){return t.type!=='income';}).length;
@@ -3448,6 +3688,7 @@ rDash = function() {
     rQuickAdd() +
     rForecast() +
     '<div class="bc-row" style="grid-template-columns:repeat('+cols+',1fr)">'+bcards+'</div>' +
+    rPocketsBox(bkts, totalIn, txs) +
     '<div class="stats-row">' +
     '<div class="sc"><div class="sc-lbl">Total dépensé</div><div class="sc-val" style="color:var(--red)">'+fmt(out)+'</div><div class="sc-sub">'+nbTx+' transaction'+(nbTx!==1?'s':'')+'</div></div>' +
     '<div class="sc"><div class="sc-lbl">Reste disponible</div><div class="sc-val" style="color:'+(rem>=0?'var(--sage)':'var(--red)')+'">'+fmt(rem)+'</div><div class="sc-sub">sur '+fmt(totalIn)+' de revenus</div></div>' +
@@ -3458,6 +3699,206 @@ rDash = function() {
     '<div class="tx-box"><div class="tx-hdr"><div class="tx-hdr-title">Transactions récentes</div>' +
     '<button class="bg" onclick="go(&quot;history&quot;)" style="font-size:11px;padding:4px 9px">Tout voir</button></div>'+txRows+'</div>';
 };
+
+// ── RÉPARTIR UNE DÉPENSE SUR PLUSIEURS CATÉGORIES / POCHES ──
+var _split = null;
+function openSplitTx() {
+  var t = (S.transactions || []).find(function(x){ return x.id === _etxId; });
+  if (!t || t.type === 'income') return;
+  _split = { id: t.id, total: t.amount, lines: [{ v: catVal(t), a: t.amount }, { v: catVal(t), a: 0 }] };
+  closeEditTx();
+  var m = document.getElementById('modal-split');
+  if (!m) {
+    m = document.createElement('div');
+    m.className = 'modal-bg hidden'; m.id = 'modal-split';
+    m.innerHTML = '<div class="modal" style="max-height:85vh;overflow:auto"><div id="split-body"></div>' +
+      '<div class="modal-btns"><button class="bg" onclick="closeSplitTx()">Annuler</button><button class="bp" onclick="saveSplitTx()">Valider</button></div></div>';
+    document.body.appendChild(m);
+  }
+  _split.name = t.name;
+  renderSplitTx();
+  m.classList.remove('hidden');
+}
+function closeSplitTx() { var m = document.getElementById('modal-split'); if (m) m.classList.add('hidden'); _split = null; }
+function _splitOpts(v) {
+  return buckets().map(function(b) {
+    var o = '<option value="' + b.key + '"' + (b.key === v ? ' selected' : '') + '>' + esc(b.lbl) + '</option>';
+    return o + pocketsOf(b.key).map(function(p) { var pv = b.key + '::' + p.id; return '<option value="' + pv + '"' + (pv === v ? ' selected' : '') + '>\u00a0\u00a0\u00a0↳ ' + esc(p.name) + '</option>'; }).join('');
+  }).join('');
+}
+function _splitRest() { return Math.round((_split.total - _split.lines.reduce(function(s,l){ return s + (l.a || 0); }, 0)) * 100) / 100; }
+function renderSplitTx() {
+  var body = document.getElementById('split-body'); if (!body || !_split) return;
+  var inp = 'padding:8px 10px;border:1.5px solid var(--border);border-radius:var(--rsm);font-family:\'Nunito\',sans-serif;font-size:13px;color:var(--ink);background:var(--white)';
+  body.innerHTML = '<h3>✂ Répartir la dépense</h3>' +
+    '<p><strong>' + esc(_split.name) + '</strong> · ' + fmt(_split.total) + '<br>Ex. : 30 € Essence + 5 € Envies.</p>' +
+    _split.lines.map(function(l, i) {
+      return '<div style="display:flex;gap:6px;align-items:center;margin-bottom:6px">' +
+        '<select onchange="_split.lines[' + i + '].v=this.value" style="flex:1;min-width:0;' + inp + '">' + _splitOpts(l.v) + '</select>' +
+        '<input type="number" value="' + (l.a || '') + '" min="0" step="0.01" placeholder="0,00" oninput="_split.lines[' + i + '].a=parseFloat(this.value.replace(\',\',\'.\'))||0;_splitUpd()" style="width:90px;' + inp + '">' +
+        (_split.lines.length > 2 ? '<button class="tx-del" onclick="_split.lines.splice(' + i + ',1);renderSplitTx()" title="Retirer">×</button>' : '') +
+      '</div>';
+    }).join('') +
+    '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px">' +
+      '<button class="bg" onclick="_split.lines.push({v:_split.lines[0].v,a:Math.max(0,_splitRest())});renderSplitTx()" style="font-size:12px">＋ Ligne</button>' +
+      '<span id="split-rest" style="font-size:13px;font-weight:700"></span></div>';
+  _splitUpd();
+}
+function _splitUpd() {
+  var el = document.getElementById('split-rest'); if (!el || !_split) return;
+  var r = _splitRest();
+  el.textContent = r === 0 ? '✓ Tout est réparti' : (r > 0 ? 'Reste à répartir : ' + fmt(r) : 'Trop réparti : ' + fmt(-r));
+  el.style.color = r === 0 ? 'var(--sage)' : 'var(--red)';
+}
+function saveSplitTx() {
+  if (!_split) return;
+  var lines = _split.lines.filter(function(l){ return l.a > 0; });
+  if (lines.length < 2) { toast('⚠ Mets un montant sur au moins 2 lignes'); return; }
+  if (Math.abs(_splitRest()) > 0.005) { toast('⚠ Le total doit faire ' + fmt(_split.total)); return; }
+  var idx = S.transactions.findIndex(function(x){ return x.id === _split.id; });
+  if (idx < 0) { closeSplitTx(); return; }
+  impSeenInit(); // l'opération d'origine reste mémorisée pour les prochains imports
+  var t = S.transactions[idx], grp = t.grp || ('g' + uid());
+  var parts = lines.map(function(l, i) {
+    var sc = splitCat(l.v);
+    var nt = { id: i === 0 ? t.id : uid(), name: t.name, amount: Math.round(l.a * 100) / 100, cat: sc.cat, date: t.date, type: 'expense', grp: grp };
+    if (sc.pk) nt.pk = sc.pk;
+    if (t.recId && i === 0) nt.recId = t.recId;
+    if (t.note) nt.note = t.note;
+    if (t.reimb) nt.reimb = t.reimb;
+    if (t.reimbOk) nt.reimbOk = t.reimbOk;
+    return nt;
+  });
+  S.transactions.splice.apply(S.transactions, [idx, 1].concat(parts));
+  closeSplitTx(); saveS(); render();
+  toast('Dépense répartie en ' + parts.length + ' ✓');
+}
+window.openSplitTx = openSplitTx;
+
+// ── SOUS-POCHES : affichage et gestion ───────────────
+function pocketStats(b, alloc, txs) {
+  var list = pocketsOf(b.key), ids = {};
+  list.forEach(function(p){ ids[p.id] = 1; });
+  var exp = txs.filter(function(t){ return t.type !== 'income' && t.cat === b.key; });
+  var rows = list.map(function(p) {
+    var sp = exp.filter(function(t){ return t.pk === p.id; }).reduce(function(s,t){ return s + t.amount; }, 0);
+    return { name: p.name, budget: p.amt, spent: sp, rest: p.amt - sp };
+  });
+  var budgeted = list.reduce(function(s,p){ return s + p.amt; }, 0);
+  var freeSpent = exp.filter(function(t){ return !t.pk || !ids[t.pk]; }).reduce(function(s,t){ return s + t.amount; }, 0);
+  var total = exp.reduce(function(s,t){ return s + t.amount; }, 0);
+  return { rows: rows, free: { name: 'Non affecté', budget: alloc - budgeted, spent: freeSpent, rest: alloc - budgeted - freeSpent }, alloc: alloc, spent: total, rest: alloc - total };
+}
+function _pocketLine(r, c, muted) {
+  var pct = r.budget > 0 ? Math.min(100, r.spent / r.budget * 100) : (r.spent > 0 ? 100 : 0), over = r.rest < 0;
+  return '<div style="padding:7px 0;border-top:1px solid var(--border)">' +
+    '<div style="display:flex;justify-content:space-between;gap:8px;font-size:13px">' +
+      '<span style="font-weight:700;color:' + (muted ? 'var(--ink2)' : 'var(--ink)') + '">' + esc(r.name) + '</span>' +
+      '<span style="font-weight:700;color:' + (over ? 'var(--red)' : 'var(--sage)') + '">' + (over ? '⚠ ' + fmt(r.rest) : 'Reste ' + fmt(r.rest)) + '</span>' +
+    '</div>' +
+    '<div style="height:5px;background:var(--border);border-radius:3px;overflow:hidden;margin:4px 0 2px"><div style="height:100%;width:' + pct + '%;background:' + (over ? 'var(--red)' : c) + '"></div></div>' +
+    '<div style="font-size:11px;color:var(--ink3)">' + fmt(r.spent) + ' dépensé / ' + fmt(r.budget) + '</div>' +
+  '</div>';
+}
+function rPocketsBox(bkts, totalIn, txs) {
+  var withP = bkts.filter(function(b){ return pocketsOf(b.key).length; });
+  var btn = '<button class="bg" onclick="openPocketsModal()" style="font-size:11px;padding:4px 9px">⚙ Gérer les sous-poches</button>';
+  if (!withP.length) {
+    return '<div style="display:flex;justify-content:flex-end;margin:-8px 0 14px"><button class="bg" onclick="openPocketsModal()" style="font-size:11px;padding:4px 9px">＋ Découper une catégorie en sous-poches</button></div>';
+  }
+  var sections = withP.map(function(b) {
+    var st = pocketStats(b, bAlloc(b, totalIn), txs);
+    return '<div style="margin-top:10px">' +
+      '<div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline;margin-bottom:2px">' +
+        '<span style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.5px;color:' + b.c + '">' + esc(b.lbl) + '</span>' +
+        '<span style="font-size:13px;font-weight:700;color:' + (st.rest < 0 ? 'var(--red)' : 'var(--ink)') + '">Reste total ' + fmt(st.rest) + ' <span style="font-weight:400;color:var(--ink3);font-size:11px">/ ' + fmt(st.alloc) + '</span></span>' +
+      '</div>' +
+      st.rows.map(function(r){ return _pocketLine(r, b.c, false); }).join('') +
+      _pocketLine(st.free, b.c, true) +
+    '</div>';
+  }).join('');
+  return '<div class="tx-box" style="margin-bottom:18px"><div class="tx-hdr"><div class="tx-hdr-title">Sous-poches</div>' + btn + '</div>' +
+    '<div style="padding:0 16px 10px">' + sections + '</div></div>';
+}
+var _pkCat = null;
+function openPocketsModal(bk) {
+  if (!S) return;
+  var bkts = buckets();
+  if (!bk) { var f = bkts.find(function(b){ return pocketsOf(b.key).length; }); bk = f ? f.key : bkts[0].key; }
+  _pkCat = bk;
+  var m = document.getElementById('modal-pockets');
+  if (!m) {
+    m = document.createElement('div');
+    m.className = 'modal-bg hidden'; m.id = 'modal-pockets';
+    m.innerHTML = '<div class="modal" style="max-height:85vh;overflow:auto"><div id="pk-body"></div>' +
+      '<div class="modal-btns"><button class="bp" onclick="closePocketsModal()">Terminé</button></div></div>';
+    document.body.appendChild(m);
+  }
+  renderPocketsModal();
+  m.classList.remove('hidden');
+}
+function closePocketsModal() { var m = document.getElementById('modal-pockets'); if (m) m.classList.add('hidden'); render(); }
+function renderPocketsModal() {
+  var body = document.getElementById('pk-body'); if (!body) return;
+  var bkts = buckets(), b = bkts.find(function(x){ return x.key === _pkCat; }) || bkts[0];
+  _pkCat = b.key;
+  var key = curKey(), txs = txOfM(key);
+  var totalIn = getIncomeForMonth(key) + txs.filter(function(t){ return t.type === 'income'; }).reduce(function(s,t){ return s + t.amount; }, 0);
+  var alloc = bAlloc(b, totalIn), list = pocketsOf(b.key);
+  var budgeted = list.reduce(function(s,p){ return s + p.amt; }, 0);
+  var inp = 'padding:8px 10px;border:1.5px solid var(--border);border-radius:var(--rsm);font-family:\'Nunito\',sans-serif;font-size:13px;color:var(--ink);background:var(--white)';
+  body.innerHTML = '<h3>Sous-poches</h3>' +
+    '<p>Découpe une catégorie en poches avec leur propre budget. Les dépenses sans poche vont dans « Non affecté ». Facultatif.</p>' +
+    '<label class="edit-lbl">Catégorie</label>' +
+    '<select onchange="_pkCat=this.value;renderPocketsModal()" style="width:100%;margin-bottom:10px;' + inp + '">' +
+      bkts.map(function(x){ return '<option value="' + x.key + '"' + (x.key === b.key ? ' selected' : '') + '>' + esc(x.lbl) + ' (' + x.pct + '%)</option>'; }).join('') +
+    '</select>' +
+    '<div style="font-size:12px;color:var(--ink2);margin-bottom:10px">Budget de la catégorie ce cycle : <strong>' + fmt(alloc) + '</strong> · en poches : <strong>' + fmt(budgeted) + '</strong> · non affecté : <strong style="color:' + (alloc - budgeted < 0 ? 'var(--red)' : 'var(--sage)') + '">' + fmt(alloc - budgeted) + '</strong></div>' +
+    (list.length ? list.map(function(p) {
+      return '<div style="display:flex;gap:6px;align-items:center;margin-bottom:6px">' +
+        '<input type="text" value="' + esc(p.name) + '" maxlength="40" onchange="pkRename(\'' + p.id + '\',this.value)" style="flex:1;min-width:0;' + inp + '">' +
+        '<input type="number" value="' + p.amt + '" min="0" step="0.01" onchange="pkSetAmt(\'' + p.id + '\',this.value)" style="width:90px;' + inp + '">' +
+        '<button class="tx-del" onclick="pkDel(\'' + p.id + '\')" title="Supprimer">×</button></div>';
+    }).join('') : '<div style="font-size:12px;color:var(--ink3);margin-bottom:8px">Aucune sous-poche pour cette catégorie.</div>') +
+    '<div style="display:flex;gap:6px;align-items:center;margin-top:10px;padding-top:10px;border-top:1px solid var(--border)">' +
+      '<input type="text" id="pk-new-name" placeholder="ex : Essence" maxlength="40" style="flex:1;min-width:0;' + inp + '" onkeydown="if(event.key===\'Enter\')pkAdd()">' +
+      '<input type="number" id="pk-new-amt" placeholder="Budget" min="0" step="0.01" style="width:90px;' + inp + '" onkeydown="if(event.key===\'Enter\')pkAdd()">' +
+      '<button class="bp" onclick="pkAdd()">＋</button></div>';
+}
+function _pkList(create) {
+  if (!S.pockets) S.pockets = {};
+  if (!S.pockets[S.method]) S.pockets[S.method] = {};
+  if (!S.pockets[S.method][_pkCat] && create) S.pockets[S.method][_pkCat] = [];
+  return S.pockets[S.method][_pkCat] || [];
+}
+function pkAdd() {
+  var n = (document.getElementById('pk-new-name') || {}).value || '';
+  var a = parseFloat(String((document.getElementById('pk-new-amt') || {}).value || '').replace(',', '.'));
+  n = n.replace(/[<>"&]/g, '').trim().slice(0, 40);
+  if (!n) { toast('⚠ Nom de la sous-poche requis'); return; }
+  if (!(a >= 0)) a = 0;
+  _pkList(true).push({ id: 'p' + uid(), name: n, amt: Math.round(a * 100) / 100 });
+  saveS(); renderPocketsModal(); toast('Sous-poche « ' + n + ' » ajoutée ✓');
+  setTimeout(function(){ var i = document.getElementById('pk-new-name'); if (i) i.focus(); }, 50);
+}
+function pkRename(id, v) {
+  var p = _pkList(false).find(function(x){ return x.id === id; }); if (!p) return;
+  v = String(v || '').replace(/[<>"&]/g, '').trim().slice(0, 40); if (!v) { renderPocketsModal(); return; }
+  p.name = v; saveS();
+}
+function pkSetAmt(id, v) {
+  var p = _pkList(false).find(function(x){ return x.id === id; }); if (!p) return;
+  var a = parseFloat(String(v).replace(',', '.')); p.amt = a >= 0 ? Math.round(a * 100) / 100 : 0;
+  saveS(); renderPocketsModal();
+}
+function pkDel(id) {
+  var l = _pkList(false), p = l.find(function(x){ return x.id === id; }); if (!p) return;
+  if (!confirm('Supprimer la sous-poche « ' + p.name + ' » ? Ses dépenses restent dans la catégorie (Non affecté).')) return;
+  S.pockets[S.method][_pkCat] = l.filter(function(x){ return x.id !== id; });
+  (S.transactions || []).forEach(function(t){ if (t.pk === id) delete t.pk; });
+  saveS(); renderPocketsModal(); toast('Sous-poche supprimée');
+}
+window.openPocketsModal = openPocketsModal;
 
 // ── ÉCRAN DE CRÉATION DE PROFIL (premier lancement) ─
 var _setupChecks = { cgu: false, age: false };
@@ -3752,10 +4193,12 @@ function saveQuickAdd() {
   var name   = (document.getElementById('qa-pop-name')||{}).value.trim();
   var amount = parseFloat((document.getElementById('qa-pop-amount')||{}).value.replace(',','.'));
   var type   = (document.getElementById('qa-pop-type')||{}).value || 'expense';
-  var cat    = (document.getElementById('qa-pop-cat')||{}).value || (buckets()[0]||{}).key;
+  var _sc    = splitCat((document.getElementById('qa-pop-cat')||{}).value || (buckets()[0]||{}).key), cat = _sc.cat;
   if (!name)       { toast('⚠ Description requise'); return; }
   if (!(amount>0)) { toast('⚠ Montant invalide'); return; }
-  S.transactions.push({ id:uid(), name:name, amount:amount, cat: type==='income'?(buckets().slice(-1)[0]||{key:'b1'}).key:cat, date:new Date().toISOString().slice(0,10), type:type });
+  var _tx = { id:uid(), name:name, amount:amount, cat: type==='income'?(buckets().slice(-1)[0]||{key:'b1'}).key:cat, date:_todayISO(), type:type };
+  if (type !== 'income' && _sc.pk) _tx.pk = _sc.pk;
+  S.transactions.push(_tx);
   saveS(); closeQuickAdd(); render();
   toast(name + ' — ' + fmt(amount) + ' ajouté ✓');
 }
@@ -4027,7 +4470,7 @@ function rCalendar() {
     if(!byDay[d]) byDay[d]=[];
     byDay[d].push(t);
   });
-  var today = new Date(), todayKey = today.toISOString().slice(0,10);
+  var today = new Date(), todayKey = _todayISO();
 
   var hdrCells = ['L','M','M','J','V','S','D'].map(function(d){return '<div class="cal-hdr">'+d+'</div>';}).join('');
 
@@ -4131,7 +4574,7 @@ function delWatch(id){S.watchlist=S.watchlist.filter(function(x){return x.id!==i
 function expPDF(){
   var key=curKey(),txs=txOfM(key),bkts=buckets();
   var out=txs.filter(function(t){return t.type!=='income';}).reduce(function(s,t){return s+t.amount;},0);
-  var inc=S.income+txs.filter(function(t){return t.type==='income';}).reduce(function(s,t){return s+t.amount;},0);
+  var inc=getIncomeForMonth(key)+txs.filter(function(t){return t.type==='income';}).reduce(function(s,t){return s+t.amount;},0);
   var rows=txs.slice().sort(function(a,b){return b.date.localeCompare(a.date);}).map(function(t){
     var b=bkts.find(function(x){return x.key===t.cat;}); var isInc=t.type==='income';
     return '<tr><td>'+fmtD(t.date)+'</td><td>'+esc(t.name)+'</td><td>'+(b?esc(b.lbl):isInc?'Revenu':'Autre')+'</td><td style="text-align:right;color:'+(isInc?'#276749':'#C53030')+'">'+(isInc?'+':'-')+fmt(t.amount)+'</td></tr>';
@@ -4305,7 +4748,7 @@ var _imp = { raw:[], headers:[], colDate:-1, colLabel:-1, colAmount:-1, colDebit
 // ── Mots-clés → catégorie universelle ──
 var IMP_KW = [
   ['epargne',      /épargne|epargne|livret|virt.*epargne|placement|assurance.vie/i],
-  ['logement',     /loyer|charges.loc|copropri|syndic|assurance.hab|assur.*appart|habitation|electricite|électricité|gaz(?!tronomie)|chauffage|eau\b|fibre|bouygues|sfr\b|free\b|orange\b|numericable|tel.fixe/i],
+  ['logement',     /loyer|charges.loc|copropri|syndic|assurance.hab|assur.*appart|habitation|electricite|électricité|edf\b|engie\b|veolia|gaz(?!tronomie)|chauffage|eau\b|fibre|bouygues|sfr\b|free\b|orange\b|numericable|tel.fixe/i],
   ['alimentation', /lidl|carrefour|leclerc|intermarché|intermarche|monoprix|casino(?!.barriere)|aldi|picard|franprix|spar\b|auchan|biocoop|naturalia|supermarché|supermarche|épicerie|epicerie|courses|marché\b|marche\b|primeur|boulangerie|patisserie/i],
   ['restauration', /restaurant|mcdo|mcdonald|burger.king|kfc|pizza|kebab|sushi|brasserie|café\b|cafe\b|boulanger(?!ie)|traiteur|ubereats|deliveroo|just.eat|rapido|nespresso/i],
   ['transport',    /sncf|ratp|ter\b|tgv|bus\b|métro|metro|tram\b|uber(?!eats)|bolt\b|lyft|blablacar|covoiturage|essence|total\b|bp\b|shell|esso|carburant|péage|peage|autoroute|parking|navigo|transilien/i],
@@ -4329,15 +4772,25 @@ var IMP_MCAT = {
 };
 
 function impSuggestCat(label) {
+  // Renvoie null si aucun mot-clé ne correspond → la ligne est marquée « Non reconnu » à la validation
   var map = IMP_MCAT[S.method];
-  if (!map) return buckets()[0].key;
+  if (!map) return null;
   for (var i = 0; i < IMP_KW.length; i++) {
     if (IMP_KW[i][1].test(label)) {
       var ucat = IMP_KW[i][0];
-      return map[ucat] || buckets()[0].key;
+      return map[ucat] || null;
     }
   }
-  return buckets()[0].key;
+  return null;
+}
+// Libellé non reconnu : on cherche quand même une sous-poche dont le nom apparaît dans le libellé
+function impFindPocket(lw) {
+  var bk = buckets();
+  for (var i = 0; i < bk.length; i++) {
+    var p = pocketsOf(bk[i].key).find(function(x){ return impHasPocket(lw, x.name); });
+    if (p) return { cat: bk[i].key, pk: p.id };
+  }
+  return null;
 }
 
 // ── Ouverture / fermeture ──
@@ -4372,9 +4825,15 @@ function impLoadFile(file) {
   var fn = document.getElementById('imp-file-name'); if (fn) fn.textContent = file.name;
   if (name.endsWith('.csv')) {
     var r = new FileReader();
-    r.onload = function(e) { impParseCSV(e.target.result); impEnableNext1(); };
+    r.onload = function(e) {
+      // Beaucoup de banques exportent en Windows-1252 (accents illisibles en UTF-8)
+      var txt;
+      try { txt = new TextDecoder('utf-8', { fatal: true }).decode(e.target.result); }
+      catch (ex) { txt = new TextDecoder('windows-1252').decode(e.target.result); }
+      impParseCSV(txt); impEnableNext1();
+    };
     r.onerror = function() { toast('Erreur de lecture du fichier'); };
-    r.readAsText(file, 'UTF-8');
+    r.readAsArrayBuffer(file);
   } else if (name.endsWith('.xlsx') || name.endsWith('.xls') || name.endsWith('.ods')) {
     impLoadSheetJS(function() {
       var r = new FileReader();
@@ -4384,6 +4843,7 @@ function impLoadFile(file) {
           var ws = wb.Sheets[wb.SheetNames[0]];
           var data = XLSX.utils.sheet_to_json(ws, { header:1, raw:false, dateNF:'DD/MM/YYYY' });
           if (!data.length) { toast('Fichier vide ou non lisible'); return; }
+          data = impSkipPreamble(data);
           _imp.headers = (data[0] || []).map(function(c) { return String(c || ''); });
           _imp.raw = data.slice(1).filter(function(row) { return row.some(function(c) { return c != null && c !== ''; }); });
           impAutoDetect();
@@ -4408,8 +4868,22 @@ function impEnableNext1() {
 }
 
 // ── Parsing CSV ──
+// Certaines banques placent le nom du compte et le solde avant les titres des colonnes
+function impSkipPreamble(rows) {
+  for (var i = 0; i < Math.min(rows.length, 20); i++) {
+    var h = Array.from(rows[i] || []).map(function(c) { return _noAcc(c); });
+    if (h.some(function(c) { return /^date/.test(c); }) && h.some(function(c) { return /libelle|description|label|operation|intitule|motif|detail|montant|amount|debit/.test(c) && !/^date/.test(c); })) return rows.slice(i);
+  }
+  return rows;
+}
+function _noAcc(v) { return String(v == null ? '' : v).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim(); }
+// Le nom d'une sous-poche apparaît-il dans le libellé ? Sans accents ; les noms courts (« Eau ») doivent être un mot entier.
+function impHasPocket(label, name) {
+  var l = ' ' + _noAcc(label).replace(/[^a-z0-9]+/g, ' ') + ' ', n = _noAcc(name).replace(/[^a-z0-9]+/g, ' ').trim();
+  return n.length >= 3 && l.indexOf(n.length <= 4 ? ' ' + n + ' ' : n) >= 0;
+}
 function impParseCSV(text) {
-  var l1 = text.split('\n')[0] || '';
+  var l1 = text.split('\n').slice(0, 20).join('\n');
   var sep = ';';
   var nc = (l1.match(/,/g)||[]).length, ns = (l1.match(/;/g)||[]).length, nt = (l1.match(/\t/g)||[]).length;
   if (nt > ns && nt > nc) sep = '\t'; else if (nc > ns) sep = ',';
@@ -4427,6 +4901,7 @@ function impParseCSV(text) {
     return cells;
   }).filter(function(r) { return r.some(function(c) { return c !== ''; }); });
   if (!rows.length) { toast('Fichier vide'); return; }
+  rows = impSkipPreamble(rows);
   _imp.headers = (rows[0] || []).map(function(c) { return String(c || '').replace(/^"|"$/g, ''); });
   _imp.raw = rows.slice(1).filter(function(r) { return r.some(function(c) { return c && c !== ''; }); });
   impAutoDetect();
@@ -4488,6 +4963,8 @@ function impParseDate(str) {
 function impParseAmount(str) {
   if (str == null || str === '') return null;
   var s = String(str).trim().replace(/\s/g,'').replace(/[€$£]/g,'');
+  if (s.indexOf(',') >= 0 && s.lastIndexOf('.') > s.lastIndexOf(',')) s = s.replace(/,/g,''); // format anglais : 1,234.56
+  else
   // Format FR : 1.234,56 → supprimer points de milliers, remplacer virgule
   s = s.replace(/\.(?=\d{3})/g,'').replace(',','.');
   var n = parseFloat(s);
@@ -4515,6 +4992,7 @@ function impGoStep3() {
     if (colDebit !== -1 || colCredit !== -1) {
       var dbt = colDebit  !== -1 ? impParseAmount(row[colDebit])  : null;
       var crd = colCredit !== -1 ? impParseAmount(row[colCredit]) : null;
+      if (dbt) dbt = Math.abs(dbt); // certaines banques écrivent les débits en négatif
       if (dbt && dbt > 0)       { amount = dbt; type = 'expense'; }
       else if (crd && crd > 0)  { amount = crd; type = 'income';  }
     } else {
@@ -4526,11 +5004,28 @@ function impGoStep3() {
     if (skipIncome && type === 'income') return;
     // Sanitiser le label avant stockage pour prévenir toute injection ultérieure
     var safeName = String(label || '').replace(/[<>"'&]/g, '').trim().slice(0, 200) || 'Transaction';
-    _imp.rows.push({ date:dateStr, name:safeName, amount:amount, type:type, cat:impSuggestCat(label), include:true });
+    var _cat = impSuggestCat(label), _lw = label.toLowerCase(), _pk = null;
+    if (type === 'income') { if (!_cat) _cat = buckets()[0].key; }
+    else if (_cat) _pk = (pocketsOf(_cat).find(function(p){ return impHasPocket(_lw, p.name); }) || {}).id || null;
+    else { var _fp = impFindPocket(_lw); if (_fp) { _cat = _fp.cat; _pk = _fp.pk; } }
+    _imp.rows.push({ date:dateStr, name:safeName, amount:amount, type:type, cat:_cat, pk:_pk, include:true });
   });
   if (!_imp.rows.length) { toast('Aucune transaction valide trouvée. Vérifiez le mapping des colonnes.'); return; }
-  var n = _imp.rows.length;
-  document.getElementById('imp-s3-ttl').textContent = '✅ ' + n + ' transaction' + (n > 1 ? 's' : '') + ' détectée' + (n > 1 ? 's' : '');
+  // Doublons : déjà vus dans un import précédent ou déjà présents dans l'app
+  var seen = impSeenInit(), have = {}, inFile = {};
+  (S.transactions || []).forEach(function(t){ var k = impKey(t.date, t.name, t.amount); have[k] = (have[k] || 0) + 1; });
+  _imp.rows.forEach(function(r) {
+    var k = impKey(r.date, r.name, r.amount);
+    inFile[k] = (inFile[k] || 0) + 1;
+    r.key = k;
+    r.dup = inFile[k] <= Math.max(seen[k] || 0, have[k] || 0); // la n-ième ligne identique n'est un doublon que si on en a déjà n
+    if (r.dup) r.include = false;
+  });
+  var n = _imp.rows.length, nd = _imp.rows.filter(function(r){ return r.dup; }).length, nn = n - nd;
+  var last = S.impLast ? ' · dernier relevé importé jusqu\'au ' + impFmtDate(S.impLast) : '';
+  document.getElementById('imp-s3-ttl').textContent = nd
+    ? '✅ ' + nn + ' nouvelle' + (nn > 1 ? 's' : '') + ' · ' + nd + ' déjà importée' + (nd > 1 ? 's' : '') + ' (décochée' + (nd > 1 ? 's' : '') + ')' + last
+    : '✅ ' + n + ' transaction' + (n > 1 ? 's' : '') + ' détectée' + (n > 1 ? 's' : '') + last;
   impRenderTxList();
   impShowStep(3);
 }
@@ -4538,18 +5033,20 @@ function impGoStep3() {
 // ── Rendu de la liste de validation ──
 function impRenderTxList() {
   var bkts = buckets();
-  var included = _imp.rows.filter(function(r) { return r.include; }).length;
-  document.getElementById('imp-sel-count').textContent = included + '/' + _imp.rows.length + ' sélectionnées';
-  document.getElementById('imp-import-count').textContent = included + ' transaction' + (included > 1 ? 's' : '') + ' à importer';
+  impRefreshCounters();
   var html = _imp.rows.map(function(row, i) {
     var b   = bkts.find(function(x) { return x.key === row.cat; });
-    var col = b ? b.c : '#5C7A6E';
+    var unk = !row.cat;
+    var col = unk ? '#C05621' : (b ? b.c : '#5C7A6E');
     var amtFmt = (row.type === 'income' ? '+' : '-') + fmt(row.amount);
     var amtCol = row.type === 'income' ? 'var(--sage)' : 'var(--red)';
-    var catSel = '<select class="imp-cat-sel" style="border-color:' + col + ';color:' + col + '" onchange="_imp.rows[' + i + '].cat=this.value;impRefreshCounters()">' +
-      bkts.map(function(bk) { return '<option value="' + bk.key + '"' + (bk.key === row.cat ? ' selected' : '') + '>' + bk.lbl + '</option>'; }).join('') +
+    var _cv = row.pk ? row.cat + '::' + row.pk : row.cat;
+    var catSel = '<select class="imp-cat-sel" style="border-color:' + col + ';color:' + col + (unk ? ';background:#FFFAF0' : '') + '" onchange="impSetCat(' + i + ',this)">' +
+      (unk ? '<option value="" disabled selected>⚠ Non reconnu</option>' : '') +
+      bkts.map(function(bk) { return '<option value="' + bk.key + '"' + (bk.key === _cv ? ' selected' : '') + '>' + bk.lbl + '</option>' +
+        pocketsOf(bk.key).map(function(p) { var v = bk.key + '::' + p.id; return '<option value="' + v + '"' + (v === _cv ? ' selected' : '') + '>\u00a0\u00a0\u00a0↳ ' + esc(p.name) + '</option>'; }).join(''); }).join('') +
       '</select>';
-    return '<div class="imp-tx-item' + (row.include ? '' : ' excl') + '" id="imp-row-' + i + '">' +
+    return '<div class="imp-tx-item' + (row.include ? '' : ' excl') + (unk ? ' imp-unk' : '') + '" id="imp-row-' + i + '">' +
       '<div class="imp-tx-line1">' +
         '<input type="checkbox" ' + (row.include ? 'checked' : '') + ' onchange="impToggleRow(' + i + ',this.checked)" style="flex-shrink:0;width:16px;height:16px;accent-color:var(--sage);cursor:pointer">' +
         '<span class="imp-tx-name" title="' + sanitizeHtml(row.name) + '">' + sanitizeHtml(row.name) + '</span>' +
@@ -4557,6 +5054,7 @@ function impRenderTxList() {
       '</div>' +
       '<div class="imp-tx-line2">' +
         '<span class="imp-tx-date">' + impFmtDate(row.date) + '</span>' +
+        (row.dup ? '<span style="font-size:10px;font-weight:700;color:var(--amber);white-space:nowrap">déjà importée</span>' : '') +
         catSel +
       '</div></div>';
   }).join('');
@@ -4564,8 +5062,20 @@ function impRenderTxList() {
 }
 function impRefreshCounters() {
   var included = _imp.rows.filter(function(r) { return r.include; }).length;
+  var unk = _imp.rows.filter(function(r) { return r.include && !r.cat; }).length;
   document.getElementById('imp-sel-count').textContent = included + '/' + _imp.rows.length + ' sélectionnées';
-  document.getElementById('imp-import-count').textContent = included + ' transaction' + (included > 1 ? 's' : '') + ' à importer';
+  var ic = document.getElementById('imp-import-count');
+  ic.textContent = included + ' transaction' + (included > 1 ? 's' : '') + ' à importer' + (unk ? ' · ⚠ ' + unk + ' non reconnue' + (unk > 1 ? 's' : '') + ' à classer' : '');
+  ic.style.color = unk ? '#C05621' : '';
+}
+// Choix d'une catégorie dans la liste de validation (met à jour la ligne sans tout redessiner)
+function impSetCat(i, sel) {
+  var sc = splitCat(sel.value), row = _imp.rows[i];
+  row.cat = sc.cat; row.pk = sc.pk;
+  var b = buckets().find(function(x) { return x.key === row.cat; }), col = b ? b.c : '#5C7A6E';
+  sel.style.borderColor = col; sel.style.color = col; sel.style.background = '';
+  var el = document.getElementById('imp-row-' + i); if (el) el.classList.remove('imp-unk');
+  impRefreshCounters();
 }
 function impToggleRow(i, checked) {
   _imp.rows[i].include = checked;
@@ -4580,17 +5090,28 @@ function impSelAll(v) {
 // ── Import final ──
 function impConfirm() {
   var toImport = _imp.rows.filter(function(r) { return r.include; });
-  if (!toImport.length) { toast('Aucune transaction sélectionnée'); return; }
-  var skipped = 0;
+  if (!toImport.length) { toast(_imp.rows.some(function(r){ return r.dup; }) ? 'Rien de nouveau : ces lignes sont déjà importées' : 'Aucune transaction sélectionnée'); return; }
+  var unkIdx = _imp.rows.findIndex(function(r){ return r.include && !r.cat; });
+  if (unkIdx >= 0) {
+    var nu = toImport.filter(function(r){ return !r.cat; }).length;
+    toast('⚠ ' + nu + ' ligne' + (nu > 1 ? 's' : '') + ' « Non reconnu » : choisis une catégorie ou décoche-' + (nu > 1 ? 'les' : 'la'));
+    var ue = document.getElementById('imp-row-' + unkIdx); if (ue && ue.scrollIntoView) ue.scrollIntoView({ block:'center', behavior:'smooth' });
+    return;
+  }
+  var skipped = _imp.rows.filter(function(r){ return r.dup && !r.include; }).length, seen = impSeenInit(), fileCount = {};
+  _imp.rows.forEach(function(r){ fileCount[r.key] = (fileCount[r.key] || 0) + 1; });
   toImport.forEach(function(row) {
-    var dup = (S.transactions || []).some(function(t) {
-      return t.date === row.date && t.name === row.name && Math.abs(t.amount - row.amount) < 0.01;
-    });
-    if (dup) { skipped++; return; }
-    S.transactions.push({ id:uid(), name:row.name, amount:row.amount, cat:row.cat, date:row.date, type:row.type });
+    // Les lignes marquées « déjà importée » sont décochées par défaut : si tu les recoches, elles sont importées.
+    var _tx = { id:uid(), name:row.name, amount:row.amount, cat:row.cat, date:row.date, type:row.type };
+    if (row.pk && row.type !== 'income') _tx.pk = row.pk;
+    S.transactions.push(_tx);
+    if (!S.impLast || row.date > S.impLast) S.impLast = row.date;
   });
+  // Mémoriser toutes les lignes du relevé (importées ou laissées de côté volontairement)
+  Object.keys(fileCount).forEach(function(k){ seen[k] = Math.max(seen[k] || 0, fileCount[k]); });
+  _imp.rows = []; // un deuxième appui n'importe rien de plus
   saveS(); render(); closeImportCsvModal();
-  var done = toImport.length - skipped;
+  var done = toImport.length;
   var msg = done + ' transaction' + (done > 1 ? 's' : '') + ' importée' + (done > 1 ? 's' : '') + ' ✓';
   if (skipped) msg += ' · ' + skipped + ' doublon' + (skipped > 1 ? 's' : '') + ' ignoré' + (skipped > 1 ? 's' : '');
   toast(msg);
@@ -4606,10 +5127,506 @@ window.impGoStep2          = impGoStep2;
 window.impGoStep3          = impGoStep3;
 window.impToggleRow        = impToggleRow;
 window.impRefreshCounters  = impRefreshCounters;
+window.impSetCat           = impSetCat;
 window.impSelAll           = impSelAll;
 window.impConfirm          = impConfirm;
 
 window.getIncomeForMonth   = getIncomeForMonth;
+</script>
+
+<script>
+// ══════════════════════════════════════════════════════════════════
+// FEATURES « ÉTAT DES LIEUX » (21/12/2026)
+// 1 suppression sûre · 2 règles d'import apprises · 3 solde du compte
+// 4 dépenses non mensuelles · 5 report du reste (helpers dans le script principal)
+// 6-7 vue annuelle prévu/réel · 8 note · 9 remboursements · 10 comparaison de mois
+// Tout est ajouté par-dessus l'existant (fonctions enveloppées), sans rien retirer.
+// ══════════════════════════════════════════════════════════════════
+function _todayISO() { var d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+function _parseNum(v) { var n = parseFloat(String(v == null ? '' : v).replace(/\s/g, '').replace(',', '.')); return isNaN(n) ? null : n; }
+
+// ── 1. SUPPRESSION SÛRE ─────────────────────────────────────────
+var _undoFn = null, _undoTimer = null;
+function showUndo(msg, restoreFn) {
+  var el = document.getElementById('undo-bar');
+  if (!el) { el = document.createElement('div'); el.id = 'undo-bar'; el.className = 'undo-bar'; document.body.appendChild(el); }
+  el.innerHTML = '<span>' + esc(msg) + '</span><button onclick="doUndo()">Annuler</button>';
+  _undoFn = restoreFn; el.classList.add('on');
+  clearTimeout(_undoTimer); _undoTimer = setTimeout(hideUndo, 6000);
+}
+function hideUndo() { var el = document.getElementById('undo-bar'); if (el) el.classList.remove('on'); _undoFn = null; }
+function doUndo() { var f = _undoFn; hideUndo(); if (f) { f(); saveS(); render(); toast('Suppression annulée ✓'); } }
+function delTxs(ids) {
+  impSeenInit(); // garde la mémoire anti-doublon de l'import
+  var set = {}; ids.forEach(function(i){ set[i] = 1; });
+  var removed = [];
+  S.transactions.forEach(function(t, i){ if (set[t.id]) removed.push({ t: t, i: i }); });
+  if (!removed.length) return;
+  S.transactions = S.transactions.filter(function(t){ return !set[t.id]; });
+  saveS(); render();
+  showUndo(removed.length > 1 ? removed.length + ' transactions supprimées' : 'Supprimé : ' + removed[0].t.name, function() {
+    removed.forEach(function(r){ S.transactions.splice(Math.min(r.i, S.transactions.length), 0, r.t); });
+  });
+}
+delTx = function(id) { delTxs([id]); };
+function delEditTx() { var id = _etxId; closeEditTx(); if (id) delTxs([id]); }
+
+// Sélection multiple dans l'historique
+var _selMode = false, _sel = {};
+function selToggleMode(v) { _selMode = v; _sel = {}; render(); }
+function selTx(id, v) { if (v) _sel[id] = 1; else delete _sel[id]; selUpdate(); }
+function selUpdate() { var n = Object.keys(_sel).length, el = document.getElementById('sel-count'); if (el) el.textContent = n + ' sélectionnée' + (n > 1 ? 's' : ''); }
+function selAllVisible() {
+  var boxes = document.querySelectorAll('input[data-txid]'), all = true;
+  boxes.forEach(function(b){ if (!b.checked) all = false; });
+  boxes.forEach(function(b){ b.checked = !all; if (!all) _sel[b.getAttribute('data-txid')] = 1; else delete _sel[b.getAttribute('data-txid')]; });
+  selUpdate();
+}
+function selDelete() {
+  var ids = Object.keys(_sel);
+  if (!ids.length) { toast('Aucune ligne sélectionnée'); return; }
+  if (!confirm('Supprimer ' + ids.length + ' transaction' + (ids.length > 1 ? 's' : '') + ' ?')) return;
+  _sel = {}; _selMode = false; delTxs(ids);
+}
+
+// Ligne de transaction : note, badge remboursement, case de sélection
+var _rTxRowPrev = rTxRow;
+rTxRow = function(t) {
+  var html = _rTxRowPrev(t);
+  var badge = t.reimb ? '<span class="tx-badge">↩ à rembourser</span>' : '';
+  var note = t.note ? '<div class="tx-note" title="' + esc(t.note) + '">' + esc(t.note) + '</div>' : '';
+  if (badge || note) html = html.replace('</span></div></div>', '</span>' + badge + '</div>' + note + '</div>');
+  if (_selMode && page === 'history') {
+    html = html.replace(/<div class="tx-ico"[^>]*>[^<]*<\/div>/, '<label class="tx-ico" style="background:var(--white);border:1.5px solid var(--border);cursor:pointer"><input type="checkbox" data-txid="' + t.id + '"' + (_sel[t.id] ? ' checked' : '') + ' onchange="selTx(\'' + t.id + '\',this.checked)" style="width:15px;height:15px;accent-color:var(--sage);cursor:pointer"></label>');
+  }
+  return html;
+};
+
+// ── 8 & 9. NOTE + REMBOURSEMENT dans la modale d'édition ────────
+var _openEditTxPrev = openEditTx;
+openEditTx = function(id) {
+  _openEditTxPrev(id);
+  var t = (S.transactions || []).find(function(x){ return x.id === id; }); if (!t) return;
+  var n = document.getElementById('etx-note'); if (n) n.value = t.note || '';
+  var r = document.getElementById('etx-reimb'); if (r) r.checked = !!t.reimb;
+  var rr = document.getElementById('etx-reimb-row'); if (rr) rr.style.display = t.type === 'income' ? 'none' : '';
+};
+var _saveEditTxPrev = saveEditTx;
+saveEditTx = function() {
+  var t = (S.transactions || []).find(function(x){ return x.id === _etxId; });
+  if (t) {
+    var note = ((document.getElementById('etx-note') || {}).value || '').trim().slice(0, 300);
+    if (note) t.note = note; else delete t.note;
+    var isInc = (document.getElementById('etx-cat') || {}).value === '__income__';
+    if ((document.getElementById('etx-reimb') || {}).checked && !isInc) t.reimb = 1; else delete t.reimb;
+  }
+  _saveEditTxPrev();
+};
+function reimbPending() { return (S.transactions || []).filter(function(t){ return t.reimb && t.type !== 'income'; }).sort(function(a, b){ return b.date.localeCompare(a.date); }); }
+function reimbDone(id) {
+  var t = (S.transactions || []).find(function(x){ return x.id === id; }); if (!t) return;
+  delete t.reimb; t.reimbOk = _todayISO();
+  saveS(); render(); toast('Remboursement noté ✓');
+}
+
+// ── 3. SOLDE DU COMPTE ──────────────────────────────────────────
+// S.account = { start: solde donné par la banque, date: 'AAAA-MM-JJ' } ; solde = start + revenus − dépenses saisis APRÈS cette date
+function accBalance() {
+  if (!S.account) return null;
+  var d = S.account.date;
+  return (S.transactions || []).reduce(function(s, t){ return t.date > d ? s + (t.type === 'income' ? t.amount : -t.amount) : s; }, S.account.start);
+}
+function setAccount() {
+  var cur = S.account ? accBalance() : '';
+  var v = prompt('Solde actuel de ton compte, tel que ta banque l\'affiche aujourd\'hui :', cur === '' ? '' : String(Math.round(cur * 100) / 100).replace('.', ','));
+  if (v === null) return;
+  var n = _parseNum(v);
+  if (n === null) { toast('⚠ Montant invalide'); return; }
+  S.account = { start: n, date: _todayISO() };
+  saveS(); render(); toast('Solde enregistré ✓');
+}
+function clearAccount() { if (!confirm('Ne plus suivre le solde du compte ?')) return; delete S.account; saveS(); render(); }
+
+// ── 4. DÉPENSES NON MENSUELLES (récurrences trimestrielles, semestrielles, annuelles) ──
+var _FREQ_LBL = { 1: 'chaque mois', 3: 'tous les 3 mois', 6: 'tous les 6 mois', 12: 'chaque année' };
+var _MOIS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+function recDue(r, month) { var f = r.freq || 1; if (f <= 1) return true; return (((month - (r.month || 1)) % f) + f) % f === 0; }
+function recMonths(r) { var f = r.freq || 1, out = []; for (var m = 1; m <= 12; m++) if (recDue(r, m)) out.push(_MOIS[m - 1]); return f <= 1 ? '' : out.join(', '); }
+function recProvision() { return (S.recurring || []).filter(function(r){ return r.active && (r.freq || 1) > 1; }).reduce(function(s, r){ return s + r.amount / r.freq; }, 0); }
+function recFreqChange() {
+  var f = parseInt((document.getElementById('rec-freq') || {}).value) || 1;
+  var w = document.getElementById('rec-month-wrap'); if (w) w.style.display = f > 1 ? '' : 'none';
+}
+applyRecurring = function() {
+  if (!S || !S.recurring) return;
+  var key = calKey(), today = new Date(), month = today.getMonth() + 1, changed = false;
+  S.recurring.filter(function(r){ return r.active; }).forEach(function(r) {
+    if (!recDue(r, month)) return; // pas d'échéance ce mois-ci
+    var runKey = key + '-' + r.id;
+    if (r.lastRun === runKey) return;
+    var d = new Date(today.getFullYear(), today.getMonth(), Math.min(r.day, new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate()));
+    if (today >= d) {
+      var sc = splitCat(r.cat);
+      var tx = { id: uid(), name: r.name, amount: r.amount, cat: sc.cat, date: d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'), type: 'expense', recId: r.id };
+      if (sc.pk) tx.pk = sc.pk;
+      S.transactions.push(tx);
+      r.lastRun = runKey; changed = true;
+    }
+  });
+  if (changed) saveS();
+};
+var _openRecModalPrev = openRecModal;
+openRecModal = function(id) {
+  _openRecModalPrev(id);
+  var r = id ? (S.recurring || []).find(function(x){ return x.id === id; }) : null;
+  var f = document.getElementById('rec-freq'), m = document.getElementById('rec-month');
+  if (f) f.value = String(r && r.freq || 1);
+  if (m) m.value = String(r && r.month || (new Date().getMonth() + 1));
+  var h = document.querySelector('#modal-rec h3'); if (h) h.textContent = r ? '🔁 Modifier la récurrence' : '🔁 Nouvelle récurrence';
+  recFreqChange();
+};
+saveRec = function() {
+  var name = document.getElementById('rec-name').value.trim();
+  var amount = _parseNum(document.getElementById('rec-amount').value);
+  var day = parseInt(document.getElementById('rec-day').value) || 1;
+  var cat = document.getElementById('rec-cat').value;
+  var id = document.getElementById('rec-id').value;
+  var freq = parseInt((document.getElementById('rec-freq') || {}).value) || 1;
+  var month = parseInt((document.getElementById('rec-month') || {}).value) || 1;
+  if (!name || !(amount > 0)) { toast('⚠ Remplissez tous les champs'); return; }
+  if (cat === '__income__') { toast('⚠ Choisis une catégorie de dépense'); return; }
+  day = Math.max(1, Math.min(28, day));
+  var r = id ? S.recurring.find(function(x){ return x.id === id; }) : null;
+  if (r) {
+    r.name = name; r.amount = amount; r.day = day; r.cat = cat; r.freq = freq; r.month = month;
+  } else S.recurring.push({ id: uid(), name: name, amount: amount, day: day, cat: cat, freq: freq, month: month, active: true, lastRun: null });
+  saveS(); closeRecModal(); render(); toast('Récurrence enregistrée ✓');
+};
+rRecurring = function() {
+  var list = S.recurring || [];
+  var rows = list.map(function(r) {
+    var sc = splitCat(r.cat), b = buckets().find(function(x){ return x.key === sc.cat; });
+    var c = b ? b.c : '#718096', bg = b ? colorBg(b.c) : '#EDF2F7';
+    var pk = sc.pk ? (pocketsOf(sc.cat).find(function(p){ return p.id === sc.pk; }) || {}).name : '';
+    var f = r.freq || 1;
+    var when = 'Le ' + r.day + (f > 1 ? ' · ' + _FREQ_LBL[f] + ' (' + recMonths(r) + ')' : ' du mois');
+    return '<div class="rec-card">' +
+      '<div class="rec-icon" style="background:' + bg + ';color:' + c + '">' + (f > 1 ? '📅' : '🔁') + '</div>' +
+      '<div class="rec-info"><div class="rec-name">' + esc(r.name) + '</div>' +
+      '<div class="rec-meta">' + when + ' · ' + (b ? esc(b.lbl) : 'Autre') + (pk ? ' ↳ ' + esc(pk) : '') + '</div></div>' +
+      '<div class="rec-amt">' + fmt(r.amount) + (f > 1 ? '<div style="font-size:10px;color:var(--ink3);font-weight:600">≈ ' + fmt(r.amount / f) + '/mois</div>' : '') + '</div>' +
+      '<label class="toggle-sw"><input type="checkbox"' + (r.active ? ' checked' : '') + ' onchange="toggleRec(\'' + r.id + '\',this.checked)"><span class="toggle-track"></span></label>' +
+      '<button class="tx-del" onclick="openRecModal(\'' + r.id + '\')" title="Modifier" style="margin-left:6px;color:var(--sage)">✎</button>' +
+      '<button class="tx-del" onclick="delRec(\'' + r.id + '\')" title="Supprimer" style="margin-left:2px">×</button>' +
+      '</div>';
+  }).join('');
+  var empty = !list.length ? '<div class="tx-empty"><div class="tx-empty-ic">🔁</div><div class="tx-empty-txt">Aucune récurrence définie</div></div>' : '';
+  var prov = recProvision();
+  var provBox = prov > 0 ? '<div class="set-sec" style="margin-bottom:14px"><h3>À mettre de côté chaque mois</h3>' +
+    '<div style="font-size:13px;color:var(--ink);line-height:1.6"><strong style="font-size:18px;color:var(--sage)">' + fmt(prov) + '</strong> par mois couvrent tes dépenses trimestrielles, semestrielles et annuelles le jour où elles tombent.</div></div>' : '';
+  return '<div class="ph"><div><div class="ph-title">Récurrences</div><div class="ph-sub">Dépenses automatiques : mensuelles, trimestrielles, annuelles…</div></div>' +
+    '<button class="bp" onclick="openRecModal()">+ Nouvelle récurrence</button></div>' + provBox +
+    '<div class="set-sec" style="margin-bottom:0"><h3>Dépenses récurrentes</h3>' + (rows || empty) + '</div>';
+};
+
+// ── TABLEAU DE BORD : solde, mise de côté, remboursements ───────
+function rExtraCards() {
+  var cards = [];
+  if (S.account) {
+    var bal = accBalance();
+    cards.push('<div class="sc"><div class="sc-lbl">Solde du compte</div><div class="sc-val" style="color:' + (bal >= 0 ? 'var(--sage)' : 'var(--red)') + '">' + fmt(bal) + '</div>' +
+      '<div class="sc-sub">estimé depuis le ' + fmtD(S.account.date) + ' · <a href="#" onclick="setAccount();return false" style="color:var(--sage);font-weight:700">Ajuster</a></div></div>');
+  } else {
+    cards.push('<div class="sc"><div class="sc-lbl">Solde du compte</div><div class="sc-val" style="color:var(--ink3)">—</div>' +
+      '<div class="sc-sub"><a href="#" onclick="setAccount();return false" style="color:var(--sage);font-weight:700">Renseigner mon solde</a></div></div>');
+  }
+  var prov = recProvision();
+  if (prov > 0) cards.push('<div class="sc" style="cursor:pointer" onclick="go(\'recurring\')"><div class="sc-lbl">À mettre de côté</div><div class="sc-val">' + fmt(prov) + '</div><div class="sc-sub">par mois, pour les dépenses non mensuelles</div></div>');
+  var rb = reimbPending();
+  if (rb.length) cards.push('<div class="sc" style="cursor:pointer" onclick="go(\'history\')"><div class="sc-lbl">Remboursements attendus</div><div class="sc-val" style="color:#C05621">' + fmt(rb.reduce(function(s, t){ return s + t.amount; }, 0)) + '</div><div class="sc-sub">' + rb.length + ' dépense' + (rb.length > 1 ? 's' : '') + ' avancée' + (rb.length > 1 ? 's' : '') + ' · voir</div></div>');
+  return '<div class="stats-row">' + cards.join('') + '</div>';
+}
+var _rDashPrev = rDash;
+rDash = function() {
+  var html = _rDashPrev();
+  var i = html.indexOf('<div class="bc-row"');
+  return i < 0 ? html + rExtraCards() : html.slice(0, i) + rExtraCards() + html.slice(i);
+};
+
+// ── HISTORIQUE : sélection multiple + remboursements attendus ───
+var _rHistPrev = rHist;
+rHist = function() {
+  var html = _rHistPrev();
+  var bar = _selMode
+    ? '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:10px;padding:10px 12px;background:var(--white);border:1.5px solid var(--sage);border-radius:var(--rsm)">' +
+        '<strong id="sel-count" style="font-size:13px;flex:1">' + Object.keys(_sel).length + ' sélectionnée' + (Object.keys(_sel).length > 1 ? 's' : '') + '</strong>' +
+        '<button class="bg" onclick="selAllVisible()" style="font-size:12px;padding:5px 10px">Tout / rien</button>' +
+        '<button class="bg" onclick="selDelete()" style="font-size:12px;padding:5px 10px;color:var(--red)">🗑 Supprimer</button>' +
+        '<button class="bp" onclick="selToggleMode(false)" style="font-size:12px;padding:5px 10px">Terminer</button></div>'
+    : '<div style="display:flex;justify-content:flex-end;margin-bottom:8px"><button class="bg" onclick="selToggleMode(true)" style="font-size:11px;padding:4px 9px">☑ Sélectionner plusieurs</button></div>';
+  var rb = reimbPending(), rbBox = '';
+  if (rb.length) {
+    rbBox = '<div class="set-sec" style="margin-bottom:14px;border-left:3px solid #DD6B20"><h3>Remboursements attendus · ' + fmt(rb.reduce(function(s, t){ return s + t.amount; }, 0)) + '</h3>' +
+      rb.map(function(t){
+        return '<div style="display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid var(--border)">' +
+          '<div style="flex:1;min-width:0"><div style="font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(t.name) + '</div>' +
+          '<div style="font-size:11px;color:var(--ink3)">' + fmtD(t.date) + (t.note ? ' · ' + esc(t.note) : '') + '</div></div>' +
+          '<div style="font-size:13px;font-weight:700">' + fmt(t.amount) + '</div>' +
+          '<button class="bg" onclick="reimbDone(\'' + t.id + '\')" style="font-size:11px;padding:4px 9px">Remboursé ✓</button></div>';
+      }).join('') + '</div>';
+  }
+  var i = html.indexOf('<div class="filter-row">');
+  if (i >= 0) html = html.slice(0, i) + rbBox + html.slice(i);
+  var j = html.indexOf('<div class="tx-box">');
+  if (j >= 0) html = html.slice(0, j) + bar + html.slice(j);
+  return html;
+};
+
+// ── 2. RÈGLES D'IMPORT APPRISES ─────────────────────────────────
+// S.impRules = [{ kw: mots-clés normalisés, cat, pk, m: méthode }]
+function impNorm(label) {
+  return String(label || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/\d+/g, ' ')
+    .replace(/[^a-z&]+/g, ' ')
+    .replace(/\b(paiement|paiemt|achat|carte|cb|prlv|prelevement|prelev|vir|virement|sepa|inst|instantane|retrait|dab|recu|emis|fact|facture|ech|echeance|ref|du|de|le|la|les|par|sur|a|x)\b/g, ' ')
+    .replace(/\b[a-z]\b/g, ' ')
+    .replace(/\s+/g, ' ').trim();
+}
+function impRuleFor(label) {
+  var n = impNorm(label), best = null;
+  if (!n) return null;
+  var words = ' ' + n + ' ';
+  (S.impRules || []).forEach(function(r) {
+    if (r.m !== S.method || !r.kw) return;
+    // la règle s'applique si le libellé contient tous ses mots (dans n'importe quel ordre)
+    var ok = n.indexOf(r.kw) >= 0 || r.kw.split(' ').every(function(w){ return words.indexOf(' ' + w + ' ') >= 0; });
+    if (ok && (!best || r.kw.length > best.kw.length)) best = r;
+  });
+  return best;
+}
+function impLearn(rows) {
+  if (!S.impRules) S.impRules = [];
+  var n = 0;
+  rows.forEach(function(r) {
+    var kw = impNorm(r.name);
+    if (kw.length < 3) return;
+    S.impRules = S.impRules.filter(function(x){ return !(x.m === S.method && x.kw === kw); });
+    S.impRules.push({ kw: kw, cat: r.cat, pk: r.pk || null, m: S.method });
+    n++;
+  });
+  return n;
+}
+var _impGoStep3Prev = impGoStep3;
+impGoStep3 = function() {
+  _impGoStep3Prev();
+  var s3 = document.getElementById('imp-s3');
+  if (!s3 || s3.style.display !== 'block' || !_imp.rows || !_imp.rows.length) return;
+  var changed = 0;
+  _imp.rows.forEach(function(r) {
+    if (r.type !== 'income') {
+      var ru = impRuleFor(r.name);
+      if (ru && buckets().some(function(b){ return b.key === ru.cat; })) {
+        r.cat = ru.cat;
+        r.pk = ru.pk && pocketsOf(ru.cat).some(function(p){ return p.id === ru.pk; }) ? ru.pk : null;
+        r.rule = true; changed++;
+      }
+    }
+    r.sug = (r.cat || '') + '::' + (r.pk || '');
+  });
+  if (changed) impRenderTxList();
+};
+window.impGoStep3 = impGoStep3;
+var _impRenderPrev = impRenderTxList;
+impRenderTxList = function() {
+  _impRenderPrev();
+  (_imp.rows || []).forEach(function(r, i) {
+    if (!r.rule) return;
+    var l2 = document.querySelector('#imp-row-' + i + ' .imp-tx-line2');
+    if (l2 && !l2.querySelector('.imp-rule')) {
+      var sp = document.createElement('span');
+      sp.className = 'imp-rule'; sp.textContent = 'règle apprise';
+      sp.style.cssText = 'font-size:10px;font-weight:700;color:var(--sage);white-space:nowrap';
+      l2.insertBefore(sp, l2.lastChild);
+    }
+  });
+};
+var _impConfirmPrev = impConfirm;
+impConfirm = function() {
+  var inc = (_imp.rows || []).filter(function(r){ return r.include; });
+  var ok = inc.length && !inc.some(function(r){ return !r.cat; });
+  var learnt = 0;
+  if (ok) {
+    // Ce que tu as corrigé à la main devient une règle pour les prochains imports
+    learnt = impLearn(inc.filter(function(r){ return r.type !== 'income' && r.sug !== undefined && (r.cat + '::' + (r.pk || '')) !== r.sug; }));
+  }
+  _impConfirmPrev();
+  if (learnt) setTimeout(function(){ toast(learnt + ' règle' + (learnt > 1 ? 's' : '') + ' apprise' + (learnt > 1 ? 's' : '') + ' pour les prochains imports'); }, 2700);
+};
+window.impConfirm = impConfirm;
+function ruleKw(i, v) {
+  var r = (S.impRules || [])[i]; if (!r) return;
+  var kw = impNorm(v);
+  if (kw.length < 3) { toast('⚠ Au moins 3 lettres'); render(); return; }
+  r.kw = kw; saveS(); render(); toast('Règle modifiée ✓');
+}
+function ruleDel(i) { if (!S.impRules) return; S.impRules.splice(i, 1); saveS(); render(); toast('Règle supprimée'); }
+
+// ── 5. REPORT DU RESTE (réglage) ────────────────────────────────
+function setRollover(v) {
+  if (v) S.rollover = prevM(curKey()); else delete S.rollover;
+  saveS(); render();
+  toast(v ? 'Report activé : le reste du mois dernier est ajouté à ce mois ✓' : 'Report désactivé');
+}
+
+// ── RÉGLAGES : nouvelle section ─────────────────────────────────
+var _rSettingsPrev = rSettings;
+rSettings = function() {
+  var html = _rSettingsPrev();
+  var rules = (S.impRules || []).map(function(r, i){ return { r: r, i: i }; }).filter(function(x){ return x.r.m === S.method; });
+  var rulesHtml = rules.length ? rules.map(function(x) {
+    var b = buckets().find(function(y){ return y.key === x.r.cat; });
+    var pk = x.r.pk ? (pocketsOf(x.r.cat).find(function(p){ return p.id === x.r.pk; }) || {}).name : '';
+    return '<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--border)">' +
+      '<input type="text" value="' + esc(x.r.kw) + '" onchange="ruleKw(' + x.i + ',this.value)" style="flex:1;min-width:0;padding:6px 9px;border:1.5px solid var(--border);border-radius:var(--rsm);font-family:\'Nunito\',sans-serif;font-size:12px">' +
+      '<span style="font-size:12px;font-weight:700;color:' + (b ? b.c : 'var(--ink3)') + ';max-width:45%;text-align:right">→ ' + (b ? esc(b.lbl) : '?') + (pk ? ' ↳ ' + esc(pk) : '') + '</span>' +
+      '<button class="tx-del" onclick="ruleDel(' + x.i + ')" title="Supprimer">×</button></div>';
+  }).join('') : '<div style="font-size:12px;color:var(--ink3)">Aucune pour l\'instant. Quand tu corriges une catégorie dans l\'écran de validation d\'un import, l\'app retient la règle.</div>';
+  var acc = S.account
+    ? fmt(accBalance()) + ' (base ' + fmt(S.account.start) + ' le ' + fmtD(S.account.date) + ')'
+    : 'Non suivi';
+  var sec = '<div class="set-sec"><h3>Suivi & automatismes</h3>' +
+    '<div class="set-row"><div><div class="set-il">Solde du compte</div><div class="set-is">' + acc + ' · calculé avec les opérations saisies ou importées après cette date</div></div><div class="set-ctrl">' +
+      '<button class="bg" onclick="setAccount()">' + (S.account ? 'Ajuster' : 'Renseigner') + '</button>' + (S.account ? ' <button class="bg" onclick="clearAccount()">Retirer</button>' : '') + '</div></div>' +
+    '<div class="set-row"><div><div class="set-il">Reporter le reste d\'un mois sur l\'autre</div><div class="set-is">Ce qui n\'est pas dépensé dans une catégorie s\'ajoute au mois suivant (un dépassement s\'en retire)</div></div><div class="set-ctrl">' +
+      '<label class="toggle-sw"><input type="checkbox"' + (S.rollover ? ' checked' : '') + ' onchange="setRollover(this.checked)"><span class="toggle-track"></span></label></div></div>' +
+    '<div class="set-row" style="display:block"><div class="set-il">Règles d\'import apprises (' + rules.length + ')</div><div class="set-is" style="margin-bottom:6px">Si le libellé contient ces mots, la ligne est classée automatiquement. Tu peux raccourcir les mots pour que la règle attrape plus de lignes.</div>' + rulesHtml + '</div>' +
+    '</div>';
+  var k = html.indexOf('<div class="set-sec"><h3>Légal</h3>');
+  return k < 0 ? html + sec : html.slice(0, k) + sec + html.slice(k);
+};
+
+// ── 6-7 & 10. STATISTIQUES : vue annuelle (prévu / réel) + comparaison de mois ──
+var _annYear = null;
+function annNav(d) { _annYear = (_annYear || parseInt(curKey().slice(0, 4))) + d; render(); }
+function rAnnual() {
+  var cur = curKey(), y = _annYear || parseInt(cur.slice(0, 4));
+  var keys = []; for (var m = 1; m <= 12; m++) keys.push(y + '-' + String(m).padStart(2, '0'));
+  var bk = buckets();
+  var data = keys.map(function(k) {
+    if (k > cur) return null;
+    var txs = txOfM(k);
+    if (!txs.length) return null; // mois sans aucune opération (avant l'utilisation de l'app) : pas de chiffres inventés
+    var inc = getIncomeForMonth(k) + txs.filter(function(t){ return t.type === 'income'; }).reduce(function(s, t){ return s + t.amount; }, 0);
+    var byPk = {};
+    txs.forEach(function(t){ if (t.type !== 'income' && t.pk) byPk[t.cat + '::' + t.pk] = (byPk[t.cat + '::' + t.pk] || 0) + t.amount; });
+    return { inc: inc, sm: spentMap(txs), pk: byPk, out: txs.filter(function(t){ return t.type !== 'income'; }).reduce(function(s, t){ return s + t.amount; }, 0) };
+  });
+  var nm = data.filter(function(d){ return d; }).length || 1;
+  function cell(v, over) { return '<td' + (over ? ' class="ann-over"' : '') + '>' + (v === null ? '<span style="color:var(--ink3)">—</span>' : (v ? fmt(v) : '<span style="color:var(--ink3)">0</span>')) + '</td>'; }
+  var head = '<tr><th>' + y + '</th><th>Prévu/mois</th>' + _MOIS.map(function(x){ return '<th>' + x + '</th>'; }).join('') + '<th>Total</th><th>Moy.</th></tr>';
+  var rows = '';
+  bk.forEach(function(b) {
+    var tot = 0;
+    var cells = data.map(function(d){ if (!d) return cell(null); var v = d.sm[b.key] || 0, al = d.inc * b.pct / 100; tot += v; return cell(v, v > al + 0.005); }).join('');
+    rows += '<tr><td style="color:' + b.c + ';font-weight:800">' + esc(b.lbl) + '</td><td>' + fmt(S.income * b.pct / 100) + '</td>' + cells + '<td><strong>' + fmt(tot) + '</strong></td><td>' + fmt(tot / nm) + '</td></tr>';
+    pocketsOf(b.key).forEach(function(p) {
+      var pt = 0;
+      var pc = data.map(function(d){ if (!d) return cell(null); var v = d.pk[b.key + '::' + p.id] || 0; pt += v; return cell(v, p.amt > 0 && v > p.amt + 0.005); }).join('');
+      rows += '<tr class="ann-pk"><td>\u00a0\u00a0↳ ' + esc(p.name) + '</td><td>' + fmt(p.amt) + '</td>' + pc + '<td>' + fmt(pt) + '</td><td>' + fmt(pt / nm) + '</td></tr>';
+    });
+  });
+  var tIn = 0, tOut = 0;
+  var inC = data.map(function(d){ if (!d) return cell(null); tIn += d.inc; return cell(d.inc); }).join('');
+  var outC = data.map(function(d){ if (!d) return cell(null); tOut += d.out; return cell(d.out); }).join('');
+  var balC = data.map(function(d){ if (!d) return cell(null); var v = d.inc - d.out; return '<td style="color:' + (v >= 0 ? 'var(--sage)' : 'var(--red)') + ';font-weight:700">' + fmt(v) + '</td>'; }).join('');
+  rows += '<tr class="ann-tot"><td>Dépenses</td><td></td>' + outC + '<td>' + fmt(tOut) + '</td><td>' + fmt(tOut / nm) + '</td></tr>' +
+    '<tr><td style="font-weight:700">Revenus</td><td>' + fmt(S.income) + '</td>' + inC + '<td>' + fmt(tIn) + '</td><td>' + fmt(tIn / nm) + '</td></tr>' +
+    '<tr><td style="font-weight:700">Solde</td><td></td>' + balC + '<td style="font-weight:800;color:' + (tIn - tOut >= 0 ? 'var(--sage)' : 'var(--red)') + '">' + fmt(tIn - tOut) + '</td><td>' + fmt((tIn - tOut) / nm) + '</td></tr>';
+  return '<div class="set-sec"><div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px"><h3 style="margin:0">Vue annuelle : prévu / réel</h3>' +
+    '<div style="display:flex;align-items:center;gap:6px"><button class="bg" onclick="annNav(-1)" style="padding:3px 10px">‹</button><strong>' + y + '</strong><button class="bg" onclick="annNav(1)" style="padding:3px 10px"' + (y >= parseInt(cur.slice(0, 4)) ? ' disabled' : '') + '>›</button></div></div>' +
+    '<div class="set-is" style="margin-bottom:8px">Montants dépensés par mois. En rouge : au-dessus du budget prévu ce mois-là (catégorie) ou du montant de la sous-poche.</div>' +
+    '<div class="ann-wrap"><table class="ann-tbl">' + head + rows + '</table></div></div>';
+}
+function rCompare() {
+  var k = curKey(), p = prevM(k), ly = (parseInt(k.slice(0, 4)) - 1) + k.slice(4);
+  var A = spentMap(txOfM(k)), B = spentMap(txOfM(p)), C = spentMap(txOfM(ly));
+  function sum(m) { return Object.keys(m).reduce(function(s, x){ return s + m[x]; }, 0); }
+  function delta(a, b) {
+    var d = a - b; if (Math.abs(d) < 0.005) return '<span style="color:var(--ink3)">=</span>';
+    return '<span class="' + (d > 0 ? 'cmp-up' : 'cmp-down') + '">' + (d > 0 ? '+' : '−') + fmt(Math.abs(d)) + '</span>';
+  }
+  var rows = buckets().map(function(b) {
+    var a = A[b.key] || 0, bb = B[b.key] || 0, c = C[b.key] || 0;
+    return '<tr><td style="color:' + b.c + ';font-weight:800">' + esc(b.lbl) + '</td><td>' + fmt(a) + '</td><td>' + fmt(bb) + '</td><td>' + delta(a, bb) + '</td><td>' + fmt(c) + '</td><td>' + delta(a, c) + '</td></tr>';
+  }).join('');
+  var ta = sum(A), tb = sum(B), tc = sum(C);
+  rows += '<tr class="ann-tot"><td>Total</td><td>' + fmt(ta) + '</td><td>' + fmt(tb) + '</td><td>' + delta(ta, tb) + '</td><td>' + fmt(tc) + '</td><td>' + delta(ta, tc) + '</td></tr>';
+  return '<div class="set-sec"><h3>Comparaison : ' + mLbl(k) + '</h3>' +
+    '<div class="set-is" style="margin-bottom:8px">Ce mois-ci (en cours) face au mois dernier et au même mois l\'an dernier. En rouge : tu dépenses plus.</div>' +
+    '<div class="ann-wrap"><table class="ann-tbl"><tr><th>Catégorie</th><th>Ce mois</th><th>' + mLbl(p) + '</th><th>Écart</th><th>' + mLbl(ly) + '</th><th>Écart</th></tr>' + rows + '</table></div></div>';
+}
+var _rStatsPrev = rStats;
+rStats = function() {
+  var html = _rStatsPrev();
+  if (!(S.transactions || []).some(function(t){ return t.type !== 'income'; })) return html;
+  return html + rCompare() + rAnnual();
+};
+
+</script>
+
+<script>
+// ══════════════════════════════════════════════════════════════════
+// PROPOSER FACE ID / TOUCH ID DÈS LA CRÉATION DU COMPTE (22/12/2026)
+// Juste après la création du mot de passe (ou la restauration d'une sauvegarde),
+// on propose d'activer le déverrouillage. Le mot de passe tapé n'est gardé qu'en mémoire,
+// le temps de cette fenêtre, puis effacé. Rien n'est stocké en clair.
+// ══════════════════════════════════════════════════════════════════
+var _bioOfferPwd = null;
+async function bioOfferAfterCreate(pwd) {
+  if (!pwd || !bioSupported()) return; // même condition que le réglage Face ID / Touch ID
+  // Une ancienne activation (autre mot de passe) ne fonctionnerait plus : on la retire
+  if (getMeta().bio || getMeta().bio_pending) bioDisable(true);
+  _bioOfferPwd = pwd;
+  var m = document.getElementById('modal-bio-offer');
+  if (!m) {
+    m = document.createElement('div');
+    m.className = 'modal-bg hidden'; m.id = 'modal-bio-offer';
+    m.innerHTML = '<div class="modal" style="max-width:400px;text-align:center">' +
+      '<div style="font-size:40px;margin-bottom:6px">🔐</div>' +
+      '<h3>Activer Face ID / Touch ID ?</h3>' +
+      '<p id="bio-offer-txt">Déverrouille Dépensoo d\'un regard ou du doigt, sans retaper ton mot de passe. Il reste valable en secours, et tu peux changer d\'avis dans Réglages.</p>' +
+      '<div class="modal-btns"><button class="bg" onclick="bioOfferClose()">Plus tard</button>' +
+      '<button class="bp" id="bio-offer-btn" onclick="bioOfferAccept()">Activer</button></div></div>';
+    document.body.appendChild(m);
+  }
+  document.getElementById('bio-offer-btn').textContent = 'Activer';
+  m.classList.remove('hidden');
+}
+function bioOfferClose() {
+  _bioOfferPwd = null;
+  var m = document.getElementById('modal-bio-offer'); if (m) m.classList.add('hidden');
+}
+async function bioOfferAccept() {
+  if (!_bioOfferPwd) { bioOfferClose(); return; }
+  var btn = document.getElementById('bio-offer-btn');
+  var r = await _bioActivate(_bioOfferPwd);
+  if (r === 'ok') { bioOfferClose(); _bioRefreshLockBtn(); if (typeof render === 'function' && S) render(); }
+  else if (r === 'again') { if (btn) btn.textContent = 'Terminer'; var t = document.getElementById('bio-offer-txt'); if (t) t.textContent = 'Dernière étape : appuie sur « Terminer » et valide encore avec Face ID / Touch ID.'; }
+}
+// Envelopper chaque façon de créer ou restaurer un compte
+['obFinalize', 'setupFinalize', 'obDoImport', 'setupDoImport', 'fpwdDoImport'].forEach(function(fn, idx) {
+  var inputId = ['ob-pwd1', 'setup-pwd1', 'ob-imp-pwd', 'setup-imp-pwd', 'fpwd-imp-pwd'][idx];
+  var prev = window[fn];
+  if (typeof prev !== 'function') return;
+  window[fn] = async function() {
+    var el = document.getElementById(inputId), pwd = el ? el.value : '';
+    var before = getMeta().pwd_hash;
+    var res = await prev.apply(this, arguments);
+    if (pwd && getMeta().pwd_hash && getMeta().pwd_hash !== before && S) bioOfferAfterCreate(pwd);
+    return res;
+  };
+});
+
 </script>
 
 <script>

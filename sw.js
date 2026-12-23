@@ -1,7 +1,7 @@
 // Service Worker — Dépensoo PWA
 // Stratégie : Cache-first — l'app fonctionne 100% hors ligne après la première visite
 
-const CACHE_NAME = 'depensoo-v2'; // v2 : ajout SheetJS inliné (import Excel/ODS) — bump pour forcer le rechargement du cache PWA
+const CACHE_NAME = 'depensoo-v12'; // v12 : sauvegarde des gros budgets, verrouillage, dates, import · v11 : correction doublon « Revenu » · v10 : proposition Face ID / Touch ID affichée dès que le navigateur le permet · v9 : Face ID / Touch ID proposé à la création du compte · v8 : suppression sûre, règles d'import, solde, récurrences annuelles, report, vue annuelle, notes, remboursements, comparaison · v7 : libellés non reconnus marqués « Non reconnu » à l'import · v6 : répartition d'une dépense + anti-doublon import durable · v5 : sous-poches · v4 : déverrouillage Face ID / Touch ID · v3 : cycle budgétaire réglable (jour de paie) · v2 : ajout SheetJS inliné — bump pour forcer le rechargement du cache PWA
 const ASSETS = [
   './',
   './index.html',
@@ -12,7 +12,7 @@ const ASSETS = [
 // Installation : mise en cache des fichiers de l'app
 self.addEventListener('install', event => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then(cache => cache.addAll(ASSETS))
+    caches.open(CACHE_NAME).then(cache => cache.addAll(ASSETS.map(u => new Request(u, { cache: 'reload' })))) // sans passer par le cache du navigateur, sinon une ancienne version peut rester
   );
   self.skipWaiting();
 });
@@ -41,6 +41,7 @@ self.addEventListener('fetch', event => {
       if (cached) return cached;
       return fetch(event.request).then(response => {
         // Mettre en cache la nouvelle ressource
+        if (!response.ok) return response;
         const clone = response.clone();
         caches.open(CACHE_NAME).then(cache => cache.put(event.request, clone));
         return response;
