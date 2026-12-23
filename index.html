@@ -5057,7 +5057,15 @@ function impRenderTxList() {
       bkts.map(function(bk) { return '<option value="' + bk.key + '"' + (bk.key === _cv ? ' selected' : '') + '>' + bk.lbl + '</option>' +
         pocketsOf(bk.key).map(function(p) { var v = bk.key + '::' + p.id; return '<option value="' + v + '"' + (v === _cv ? ' selected' : '') + '>\u00a0\u00a0\u00a0↳ ' + esc(p.name) + '</option>'; }).join(''); }).join('') +
       '</select>';
-    if (row.type === 'income') catSel = '<span class="imp-inc-badge" style="font-size:11px;font-weight:700;padding:3px 10px;border-radius:20px;border:1.5px solid var(--sage);background:var(--sage-l);color:var(--sage);white-space:nowrap">＋ Revenu</span>';
+    if (row.type === 'income') {
+      var _ac = row.asCat || '';
+      catSel = '<select class="imp-cat-sel imp-inc-sel" style="border-color:var(--sage);color:var(--sage)" onchange="impSetIncCat(' + i + ',this)">' +
+        '<option value=""' + (_ac ? '' : ' selected') + '>＋ Revenu</option>' +
+        '<optgroup label="Ou rembourse une catégorie :">' +
+        bkts.map(function(bk) { return '<option value="' + bk.key + '"' + (bk.key === _ac ? ' selected' : '') + '>↩ ' + bk.lbl + '</option>' +
+          pocketsOf(bk.key).map(function(p) { var v = bk.key + '::' + p.id; return '<option value="' + v + '"' + (v === _ac ? ' selected' : '') + '>\u00a0\u00a0\u00a0↳ ' + esc(p.name) + '</option>'; }).join(''); }).join('') +
+        '</optgroup></select>';
+    }
     return '<div class="imp-tx-item' + (row.include ? '' : ' excl') + (unk ? ' imp-unk' : '') + '" id="imp-row-' + i + '">' +
       '<div class="imp-tx-line1">' +
         '<input type="checkbox" ' + (row.include ? 'checked' : '') + ' onchange="impToggleRow(' + i + ',this.checked)" style="flex-shrink:0;width:16px;height:16px;accent-color:var(--sage);cursor:pointer">' +
@@ -6134,6 +6142,57 @@ rSettings = function() {
   var k = html.indexOf('<div class="set-sec"><h3>Légal</h3>');
   return k < 0 ? html + sec : html.slice(0, k) + sec + html.slice(k);
 };
+
+</script>
+
+<script>
+// ── Lignes + : Revenu ou remboursement d'une catégorie (dépense négative) ──
+function impSetIncCat(i, sel) {
+  var r = _imp.rows[i]; if (!r) return;
+  r.asCat = sel.value || '';
+}
+window.impSetIncCat = impSetIncCat;
+var _impConfirmRefund = impConfirm;
+impConfirm = function() {
+  // Un « + » classé dans une catégorie devient une dépense négative : il réduit ce qui a été dépensé
+  (_imp.rows || []).forEach(function(r) {
+    if (r.type === 'income' && r.asCat) {
+      var sc = splitCat(r.asCat);
+      r.type = 'expense'; r.amount = -Math.abs(r.amount); r.cat = sc.cat; r.pk = sc.pk || null; r.refund = true; r.split = null; r.merch = null;
+    }
+  });
+  return _impConfirmRefund.apply(this, arguments);
+};
+window.impConfirm = impConfirm;
+var _rTxRowRefund = rTxRow;
+rTxRow = function(t) {
+  if (t.type === 'income' || !(t.amount < 0)) return _rTxRowRefund(t);
+  var c = {}; for (var k in t) c[k] = t[k]; c.amount = -t.amount;
+  var h = _rTxRowRefund(c);
+  h = h.replace(/(class="tx-amt)([^"]*)">-/, '$1$2 inc">+');
+  h = h.replace(/(<span class="tx-pill"[^>]*>)/, '$1↩ ');
+  return h;
+};
+var _openEditTxRefund = openEditTx;
+openEditTx = function(id) {
+  _openEditTxRefund(id);
+  var t = (S.transactions || []).find(function(x){ return x.id === id; });
+  window._etxRefund = !!(t && t.type !== 'income' && t.amount < 0);
+  if (window._etxRefund) {
+    document.getElementById('etx-amount').value = -t.amount;
+    var sb = document.getElementById('etx-split-btn'); if (sb) sb.style.display = 'none';
+  }
+};
+window.openEditTx = openEditTx;
+var _saveEditTxRefund = saveEditTx;
+saveEditTx = function() {
+  var id = _etxId, wasRefund = window._etxRefund;
+  _saveEditTxRefund();
+  var t = (S.transactions || []).find(function(x){ return x.id === id; });
+  if (wasRefund && t && t.type !== 'income' && t.amount > 0) { t.amount = -t.amount; saveS(); render(); }
+  window._etxRefund = false;
+};
+window.saveEditTx = saveEditTx;
 
 </script>
 
