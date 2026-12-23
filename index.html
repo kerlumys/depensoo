@@ -5057,6 +5057,7 @@ function impRenderTxList() {
       bkts.map(function(bk) { return '<option value="' + bk.key + '"' + (bk.key === _cv ? ' selected' : '') + '>' + bk.lbl + '</option>' +
         pocketsOf(bk.key).map(function(p) { var v = bk.key + '::' + p.id; return '<option value="' + v + '"' + (v === _cv ? ' selected' : '') + '>\u00a0\u00a0\u00a0↳ ' + esc(p.name) + '</option>'; }).join(''); }).join('') +
       '</select>';
+    if (row.type === 'income') catSel = '<span class="imp-inc-badge" style="font-size:11px;font-weight:700;padding:3px 10px;border-radius:20px;border:1.5px solid var(--sage);background:var(--sage-l);color:var(--sage);white-space:nowrap">＋ Revenu</span>';
     return '<div class="imp-tx-item' + (row.include ? '' : ' excl') + (unk ? ' imp-unk' : '') + '" id="imp-row-' + i + '">' +
       '<div class="imp-tx-line1">' +
         '<input type="checkbox" ' + (row.include ? 'checked' : '') + ' onchange="impToggleRow(' + i + ',this.checked)" style="flex-shrink:0;width:16px;height:16px;accent-color:var(--sage);cursor:pointer">' +
@@ -5972,6 +5973,7 @@ function merchApply(r) {
   var ru = merchRuleFor(r.name);
   if (!ru || !_catOk(ru.a)) return false;
   var a = splitCat(ru.a), b = _catOk(ru.b) ? ru.b : '';
+  if (ru.below === 'none' && r.amount < ru.max - 0.005) return false;
   r.merch = ru; r.split = null;
   if (r.amount <= ru.max + 0.005) { r.cat = a.cat; r.pk = a.pk; }
   else if (ru.mode === 'cap') {
@@ -6007,13 +6009,16 @@ function openMerchRule(id, label) {
   if (!m) { m = document.createElement('div'); m.className = 'modal-bg hidden'; m.id = 'modal-merch'; }
   document.body.appendChild(m); m.style.zIndex = '10001';
   var inp = 'width:100%;padding:9px 10px;border:1.5px solid var(--border);border-radius:var(--rsm);font-family:\'Nunito\',sans-serif;font-size:13px;box-sizing:border-box';
-  var mode = r ? r.mode : 'cap';
+  var mode = r ? r.mode : 'cap', below = r ? (r.below || 'a') : 'none';
   m.innerHTML = '<div class="modal" style="max-width:440px;max-height:88vh;overflow:auto">' +
     '<h3>⚙ Règle pour un commerçant</h3>' +
-    '<p style="font-size:12px">Ex. Magasin U : jusqu\'à 30 € → Besoins. Au-dessus, les 30 premiers € en Besoins et le surplus à classer.</p>' +
+    '<p style="font-size:12px">Ex. station : 30 € → Essence. Un plein de 40 € donne 30 € en Essence + 10 € à classer.</p>' +
     '<label class="form-lbl">Commerçant (mots du libellé)</label><input type="text" id="mr-kw" value="' + esc(r ? r.kw : (label ? impNorm(label) : '')) + '" placeholder="ex : magasin" style="' + inp + ';margin-bottom:10px">' +
-    '<label class="form-lbl">Montant seuil (€)</label><input type="number" id="mr-max" min="0" step="0.01" value="' + (r ? r.max : '') + '" placeholder="30" style="' + inp + ';margin-bottom:10px">' +
-    '<label class="form-lbl">Jusqu\'à ce montant (inclus)</label>' + _merchCatSelect('mr-a', r ? r.a : buckets()[0].key, false) +
+    '<label class="form-lbl">Montant (€)</label><input type="number" id="mr-max" min="0" step="0.01" value="' + (r ? r.max : '') + '" placeholder="30" style="' + inp + ';margin-bottom:10px">' +
+    '<label class="form-lbl">Ce montant va dans</label>' + _merchCatSelect('mr-a', r ? r.a : buckets()[0].key, false) +
+    '<label class="form-lbl" style="margin-top:12px">En dessous du montant</label>' +
+    '<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin:6px 0;cursor:pointer;text-transform:none;letter-spacing:0;font-weight:600"><input type="radio" name="mr-below" value="none"' + (below === 'none' ? ' checked' : '') + ' style="width:16px;height:16px;margin:2px 0 0;flex:0 0 auto">La règle ne s\'applique pas (classement habituel)</label>' +
+    '<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin:6px 0;cursor:pointer;text-transform:none;letter-spacing:0;font-weight:600"><input type="radio" name="mr-below" value="a"' + (below === 'a' ? ' checked' : '') + ' style="width:16px;height:16px;margin:2px 0 0;flex:0 0 auto">Tout va aussi dans la catégorie ci-dessus</label>' +
     '<label class="form-lbl" style="margin-top:12px">Au-dessus du montant</label>' +
     '<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin:6px 0;cursor:pointer;text-transform:none;letter-spacing:0;font-weight:600"><input type="radio" name="mr-mode" value="cap"' + (mode === 'cap' ? ' checked' : '') + ' style="width:16px;height:16px;margin:2px 0 0;flex:0 0 auto">Le seuil reste dans la catégorie ci-dessus, seul le surplus va dans :</label>' +
     '<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin:6px 0 8px;cursor:pointer;text-transform:none;letter-spacing:0;font-weight:600"><input type="radio" name="mr-mode" value="all"' + (mode === 'all' ? ' checked' : '') + ' style="width:16px;height:16px;margin:2px 0 0;flex:0 0 auto">Toute la dépense va dans :</label>' +
@@ -6035,12 +6040,13 @@ function saveMerchRule() {
   var max = _parseNum((document.getElementById('mr-max') || {}).value);
   var a = (document.getElementById('mr-a') || {}).value, b = (document.getElementById('mr-b') || {}).value || '';
   var modeEl = document.querySelector('input[name="mr-mode"]:checked'), mode = modeEl ? modeEl.value : 'cap';
+  var belowEl = document.querySelector('input[name="mr-below"]:checked'), below = belowEl ? belowEl.value : 'a';
   if (kw.length < 3) { toast('⚠ Mets au moins 3 lettres du nom du commerçant'); return; }
-  if (max === null || max < 0) { toast('⚠ Montant seuil invalide'); return; }
+  if (max === null || max < 0) { toast('⚠ Montant invalide'); return; }
   if (!S.merchRules) S.merchRules = [];
   var r = _merchEdit ? S.merchRules.find(function(x){ return x.id === _merchEdit; }) : null;
   if (!r) { r = { id: uid() }; S.merchRules.push(r); }
-  r.kw = kw; r.m = S.method; r.max = Math.round(max * 100) / 100; r.a = a; r.b = b; r.mode = mode;
+  r.kw = kw; r.m = S.method; r.max = Math.round(max * 100) / 100; r.a = a; r.b = b; r.mode = mode; r.below = below;
   saveS(); closeMerchRule();
   var mod = document.getElementById('modal-import-csv');
   if (mod && !mod.classList.contains('hidden')) _merchReapply(); else render();
@@ -6051,7 +6057,7 @@ function delMerchRule(id) {
   saveS(); closeMerchRule(); render(); toast('Règle supprimée');
 }
 function merchDesc(r) {
-  var below = 'jusqu\'à ' + fmt(r.max) + ' → ' + _splitLbl(r.a);
+  var below = (r.below === 'none' ? fmt(r.max) + ' pile → ' : 'jusqu\'à ' + fmt(r.max) + ' → ') + _splitLbl(r.a) + (r.below === 'none' ? ' (rien en dessous)' : '');
   var bl = r.b ? _splitLbl(r.b) : 'à classer';
   return below + ' · au-dessus : ' + (r.mode === 'cap' ? fmt(r.max) + ' en ' + _splitLbl(r.a) + ', le surplus ' + (r.b ? 'en ' + bl : bl) : 'tout ' + (r.b ? 'en ' + bl : bl));
 }
@@ -6089,7 +6095,7 @@ impRenderTxList = function() {
       sel.addEventListener('change', function(){ p1.v = sel.value; _impRerender(); });
       d.appendChild(sel);
     } else {
-      var t2 = document.createElement('span'); t2.textContent = '⚙ règle « ' + r.merch.kw + ' » (' + (r.amount <= r.merch.max + 0.005 ? '≤ ' : '> ') + fmt(r.merch.max) + ')';
+      var t2 = document.createElement('span'); t2.textContent = '⚙ règle « ' + r.merch.kw + ' » (' + (Math.abs(r.amount - r.merch.max) < 0.005 ? '= ' : r.amount < r.merch.max ? '≤ ' : '> ') + fmt(r.merch.max) + ')';
       d.appendChild(t2);
     }
     row.appendChild(d);
