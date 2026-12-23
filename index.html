@@ -4749,9 +4749,9 @@ var _imp = { raw:[], headers:[], colDate:-1, colLabel:-1, colAmount:-1, colDebit
 var IMP_KW = [
   ['epargne',      /épargne|epargne|livret|virt.*epargne|placement|assurance.vie/i],
   ['logement',     /loyer|charges.loc|copropri|syndic|assurance.hab|assur.*appart|habitation|electricite|électricité|edf\b|engie\b|veolia|gaz(?!tronomie)|chauffage|eau\b|fibre|bouygues|sfr\b|free\b|orange\b|numericable|tel.fixe/i],
-  ['alimentation', /lidl|carrefour|leclerc|intermarché|intermarche|monoprix|casino(?!.barriere)|aldi|picard|franprix|spar\b|auchan|biocoop|naturalia|supermarché|supermarche|épicerie|epicerie|courses|marché\b|marche\b|primeur|boulangerie|patisserie/i],
+  ['alimentation', /magasin u\b|super u\b|hyper u\b|u express|leader.price|jumbo|run.market|score\b|boucherie|charcut|chocolaterie|lidl|carrefour|leclerc|intermarché|intermarche|monoprix|casino(?!.barriere)|aldi|picard|franprix|spar\b|auchan|biocoop|naturalia|supermarché|supermarche|épicerie|epicerie|courses|marché\b|marche\b|primeur|boulangerie|patisserie/i],
   ['restauration', /restaurant|mcdo|mcdonald|burger.king|kfc|pizza|kebab|sushi|brasserie|café\b|cafe\b|boulanger(?!ie)|traiteur|ubereats|deliveroo|just.eat|rapido|nespresso/i],
-  ['transport',    /sncf|ratp|ter\b|tgv|bus\b|métro|metro|tram\b|uber(?!eats)|bolt\b|lyft|blablacar|covoiturage|essence|total\b|bp\b|shell|esso|carburant|péage|peage|autoroute|parking|navigo|transilien/i],
+  ['transport',    /sncf|ratp|ter\b|tgv|bus\b|métro|metro|tram\b|uber(?!eats)|bolt\b|lyft|blablacar|covoiturage|essence|total\b|bp\b|shell|esso|carburant|oil.service|péage|peage|autoroute|parking|navigo|transilien/i],
   ['sante',        /pharmacie|médecin|medecin|docteur|hopital|hôpital|clinique|dentiste|kiné|kinesith|opticien|mutuelle|cpam|sécu\b|secu\b|maternité/i],
   ['culture',      /fnac|librairie|livre\b|musée|musee|concert|théâtre|theatre|formation|cours\b|amazon.kindle|cultura\b|opera\b/i],
   ['loisirs',      /netflix|spotify|amazon.prime|disney|canal\b|deezer|steam\b|cinéma|cinema|salle.de.sport|decathlon|go.sport|sport\b(?!.*assur)/i],
@@ -4870,7 +4870,7 @@ function impEnableNext1() {
 // ── Parsing CSV ──
 // Certaines banques placent le nom du compte et le solde avant les titres des colonnes
 function impSkipPreamble(rows) {
-  for (var i = 0; i < Math.min(rows.length, 20); i++) {
+  for (var i = 0; i < Math.min(rows.length, 80); i++) {
     var h = Array.from(rows[i] || []).map(function(c) { return _noAcc(c); });
     if (h.some(function(c) { return /^date/.test(c); }) && h.some(function(c) { return /libelle|description|label|operation|intitule|motif|detail|montant|amount|debit/.test(c) && !/^date/.test(c); })) return rows.slice(i);
   }
@@ -4883,7 +4883,7 @@ function impHasPocket(label, name) {
   return n.length >= 3 && l.indexOf(n.length <= 4 ? ' ' + n + ' ' : n) >= 0;
 }
 function impParseCSV(text) {
-  var l1 = text.split('\n').slice(0, 20).join('\n');
+  var l1 = text.split('\n').slice(0, 40).join('\n');
   var sep = ';';
   var nc = (l1.match(/,/g)||[]).length, ns = (l1.match(/;/g)||[]).length, nt = (l1.match(/\t/g)||[]).length;
   if (nt > ns && nt > nc) sep = '\t'; else if (nc > ns) sep = ',';
@@ -4914,7 +4914,7 @@ function impAutoDetect() {
     var hl = h.toLowerCase().replace(/[éèêë]/g,'e').replace(/[àâ]/g,'a').replace(/[^a-z0-9]/g,'');
     if (_imp.colDate   === -1 && /date|dat|jour/.test(hl))              _imp.colDate   = i;
     if (_imp.colLabel  === -1 && /libelle|description|label|operation|intitule|motif|detail/.test(hl)) _imp.colLabel = i;
-    if (_imp.colAmount === -1 && /^montant$|^amount$|^valeur$/.test(hl)) _imp.colAmount = i;
+    if (_imp.colAmount === -1 && (/^montant|^amount$|^valeur$|^somme$/.test(hl) || /entrantsortant|montantdeloperation|montanteur/.test(hl))) _imp.colAmount = i;
     if (_imp.colDebit  === -1 && /debit/.test(hl))                       _imp.colDebit  = i;
     if (_imp.colCredit === -1 && /credit/.test(hl))                      _imp.colCredit = i;
   });
@@ -4958,6 +4958,16 @@ function impParseDate(str) {
   if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
   var m = str.match(/^(\d{1,2})[\/\.\-](\d{1,2})[\/\.\-](\d{2,4})$/);
   if (m) { var y = m[3]; if (y.length === 2) y = (parseInt(y) > 50 ? '19' : '20') + y; return y + '-' + m[2].padStart(2,'0') + '-' + m[1].padStart(2,'0'); }
+  var t = str.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\./g, ' ').replace(/,/g, ' ').replace(/\s+/g, ' ').trim();
+  var mt = t.match(/^(?:[a-z]+ )?(\d{1,2}) ([a-z]+) (\d{4})$/) || t.match(/^([a-z]+) (\d{1,2}) (\d{4})$/);
+  if (mt) {
+    var day = /^\d/.test(mt[1]) ? mt[1] : mt[2], mon = /^\d/.test(mt[1]) ? mt[2] : mt[1];
+    var MO = { jan:1, janv:1, janvier:1, january:1, fev:2, fevr:2, fevrier:2, feb:2, february:2, mar:3, mars:3, march:3, avr:4, avril:4, apr:4, april:4,
+      mai:5, may:5, juin:6, jun:6, june:6, juil:7, juillet:7, jul:7, july:7, aou:8, aout:8, aug:8, august:8, sep:9, sept:9, septembre:9, september:9,
+      oct:10, octobre:10, october:10, nov:11, novembre:11, november:11, dec:12, decembre:12, december:12 };
+    var mo = MO[mon];
+    if (mo && +day >= 1 && +day <= 31) return mt[3] + '-' + String(mo).padStart(2,'0') + '-' + String(day).padStart(2,'0');
+  }
   return null;
 }
 function impParseAmount(str) {
@@ -5626,6 +5636,43 @@ async function bioOfferAccept() {
     return res;
   };
 });
+
+</script>
+
+<script>
+
+// ── IMPORT : virements internes entre poches de la banque (Revolut…) décochés par défaut (23/12/2026) ──
+// « À EUR Pch », « À partir de EUR Essence », « To EUR … », « From EUR … » : de l'argent qui reste à toi, ni dépense ni revenu.
+var _impGoStep3Rev = impGoStep3;
+impGoStep3 = function() {
+  _impGoStep3Rev();
+  var s3 = document.getElementById('imp-s3');
+  if (!s3 || s3.style.display !== 'block' || !_imp.rows || !_imp.rows.length) return;
+  var n = 0;
+  _imp.rows.forEach(function(r) {
+    if (/^(à|a|to|from)\s+(partir\s+de\s+)?(eur|euro)\b/i.test(String(r.name).trim())) { r.internal = true; if (!r.dup) { r.include = false; n++; } }
+  });
+  if (n) {
+    impRenderTxList();
+    var t = document.getElementById('imp-s3-ttl');
+    if (t) t.textContent += ' · ' + n + ' virement' + (n > 1 ? 's' : '') + ' entre tes poches décoché' + (n > 1 ? 's' : '');
+  }
+};
+window.impGoStep3 = impGoStep3;
+var _impRenderRev = impRenderTxList;
+impRenderTxList = function() {
+  _impRenderRev();
+  (_imp.rows || []).forEach(function(r, i) {
+    if (!r.internal) return;
+    var l2 = document.querySelector('#imp-row-' + i + ' .imp-tx-line2');
+    if (l2 && !l2.querySelector('.imp-int')) {
+      var sp = document.createElement('span');
+      sp.className = 'imp-int'; sp.textContent = 'virement interne';
+      sp.style.cssText = 'font-size:10px;font-weight:700;color:var(--ink3);white-space:nowrap';
+      l2.insertBefore(sp, l2.lastChild);
+    }
+  });
+};
 
 </script>
 
