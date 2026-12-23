@@ -717,6 +717,7 @@ body.dark .fc{background:#2A5248;}
 .imp-tx-name{flex:1;font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .imp-tx-amt{font-size:13px;font-weight:700;flex-shrink:0}
 .imp-tx-date{font-size:11px;color:var(--ink3);flex-shrink:0}
+.imp-tx-line2{flex-wrap:wrap;row-gap:4px}.imp-tx-line2 select{min-width:0;max-width:100%}
 .imp-cat-sel{font-size:11px;padding:3px 8px;border-radius:20px;border:1.5px solid var(--sage);cursor:pointer;font-weight:700;background:var(--sage-l);color:var(--sage);max-width:160px}
 .imp-step-hd{margin-bottom:14px}
 .imp-step-ttl{font-size:15px;font-weight:800;color:var(--ink)}
@@ -5672,6 +5673,460 @@ impRenderTxList = function() {
       l2.insertBefore(sp, l2.lastChild);
     }
   });
+};
+
+</script>
+
+<script>
+// ══════════════════════════════════════════════════════════════════
+// RÉPARTITION PLUS SIMPLE + RÉPARTITIONS APPRISES (23/12/2026)
+// 1. Dans « ✂ Répartir », taper 5 € sur une ligne ajuste tout seul la 1re ligne (35 € → 30 € + 5 €).
+// 2. Une répartition validée est retenue pour ce libellé (en pourcentages) ; au prochain import,
+//    la même opération est proposée déjà répartie (annulable ligne par ligne).
+// ══════════════════════════════════════════════════════════════════
+function _splitLbl(v) {
+  var sc = splitCat(v), b = buckets().find(function(x){ return x.key === sc.cat; });
+  var pk = sc.pk ? (pocketsOf(sc.cat).find(function(p){ return p.id === sc.pk; }) || {}).name : '';
+  return (b ? b.lbl : '?') + (pk ? ' ↳ ' + pk : '');
+}
+function _splitDesc(rule) { return rule.parts.map(function(p){ return Math.round(p.pct * 100) + ' % ' + _splitLbl(p.v); }).join(' · '); }
+
+// 1. Équilibrage automatique
+var _renderSplitTxPrev = renderSplitTx;
+renderSplitTx = function() {
+  _renderSplitTxPrev();
+  if (!_split) return;
+  var ins = document.querySelectorAll('#split-body input[type=number]');
+  ins.forEach(function(inp, i) {
+    inp.addEventListener('input', function() {
+      if (!_split) return;
+      var n = _split.lines.length, target = i !== 0 ? 0 : (n === 2 ? 1 : -1);
+      if (target < 0) return;
+      var others = _split.lines.reduce(function(s, l, k){ return k === target ? s : s + (l.a || 0); }, 0);
+      var v = Math.round((_split.total - others) * 100) / 100;
+      if (v < 0) return; // trop réparti : on laisse le message rouge
+      _split.lines[target].a = v;
+      if (ins[target]) ins[target].value = v ? String(v) : '';
+      _splitUpd();
+    });
+  });
+};
+window.renderSplitTx = renderSplitTx;
+
+// 2a. Retenir la répartition validée
+function splitRuleFor(label) {
+  var n = impNorm(label); if (!n) return null;
+  var words = ' ' + n + ' ', best = null;
+  (S.splitRules || []).forEach(function(r) {
+    if (r.m !== S.method || !r.kw) return;
+    var ok = n.indexOf(r.kw) >= 0 || r.kw.split(' ').every(function(w){ return words.indexOf(' ' + w + ' ') >= 0; });
+    if (ok && (!best || r.kw.length > best.kw.length)) best = r;
+  });
+  if (best && !best.parts.every(function(p){ return buckets().some(function(b){ return b.key === splitCat(p.v).cat; }); })) return null;
+  return best;
+}
+var _saveSplitTxPrev = saveSplitTx;
+saveSplitTx = function() {
+  var learnt = null;
+  if (_split) {
+    var lines = _split.lines.filter(function(l){ return l.a > 0; });
+    if (lines.length >= 2 && Math.abs(_splitRest()) <= 0.005) {
+      var kw = impNorm(_split.name);
+      if (kw.length >= 3) {
+        if (!S.splitRules) S.splitRules = [];
+        S.splitRules = S.splitRules.filter(function(r){ return !(r.m === S.method && r.kw === kw); });
+        learnt = { kw: kw, m: S.method, parts: lines.map(function(l){ return { v: l.v, pct: l.a / _split.total }; }) };
+        S.splitRules.push(learnt);
+      }
+    }
+  }
+  _saveSplitTxPrev();
+  if (learnt) setTimeout(function(){ toast('Répartition retenue pour les prochains imports'); }, 2600);
+};
+window.saveSplitTx = saveSplitTx;
+function splitRuleDel(i) { if (!S.splitRules) return; S.splitRules.splice(i, 1); saveS(); render(); toast('Répartition oubliée'); }
+
+// 2b. À l'import : proposer la répartition retenue
+var _impGoStep3Split = impGoStep3;
+impGoStep3 = function() {
+  _impGoStep3Split();
+  var s3 = document.getElementById('imp-s3');
+  if (!s3 || s3.style.display !== 'block' || !_imp.rows || !_imp.rows.length) return;
+  var n = 0;
+  _imp.rows.forEach(function(r) {
+    if (r.type === 'income' || r.internal) return;
+    var ru = splitRuleFor(r.name);
+    if (ru) { r.split = ru; var sc = splitCat(ru.parts[0].v); r.cat = sc.cat; r.pk = sc.pk; r.sug = (r.cat || '') + '::' + (r.pk || ''); n++; }
+  });
+  if (n) impRenderTxList();
+};
+window.impGoStep3 = impGoStep3;
+var _impRenderSplit = impRenderTxList;
+impRenderTxList = function() {
+  _impRenderSplit();
+  (_imp.rows || []).forEach(function(r, i) {
+    if (!r.split) return;
+    var row = document.getElementById('imp-row-' + i);
+    if (row && !row.querySelector('.imp-split')) {
+      var d = document.createElement('div');
+      d.className = 'imp-split';
+      d.style.cssText = 'font-size:11px;color:var(--sage);font-weight:700;margin:4px 0 0 24px';
+      d.textContent = '✂ Répartie comme la dernière fois : ' + _splitDesc(r.split) + ' ';
+      var a = document.createElement('a');
+      a.href = '#'; a.textContent = 'ne pas répartir';
+      a.style.cssText = 'color:var(--ink3);font-weight:600';
+      a.addEventListener('click', function(e){ e.preventDefault(); r.split = null; d.remove(); });
+      d.appendChild(a);
+      row.appendChild(d);
+    }
+  });
+};
+window.impRenderTxList = impRenderTxList;
+var _impSetCatSplit = impSetCat;
+impSetCat = function(i, sel) {
+  var r = _imp.rows[i];
+  if (r && r.split) { r.split = null; var d = document.querySelector('#imp-row-' + i + ' .imp-split'); if (d) d.remove(); }
+  _impSetCatSplit(i, sel);
+};
+window.impSetCat = impSetCat;
+var _impConfirmSplit = impConfirm;
+impConfirm = function() {
+  var before = {}; (S.transactions || []).forEach(function(t){ before[t.id] = 1; });
+  var want = {};
+  (_imp.rows || []).forEach(function(r){ if (r.include && r.split && r.type !== 'income') { var k = impKey(r.date, r.name, r.amount); (want[k] = want[k] || []).push(r.split); } });
+  _impConfirmSplit();
+  if (!Object.keys(want).length) return;
+  var done = 0, out = [];
+  S.transactions.forEach(function(t) {
+    var k = before[t.id] ? null : impKey(t.date, t.name, t.amount), list = k && want[k];
+    if (!list || !list.length || t.type === 'income') { out.push(t); return; }
+    var rule = list.shift(), grp = 'g' + uid(), acc = 0;
+    rule.parts.forEach(function(p, j) {
+      var last = j === rule.parts.length - 1;
+      var a = last ? Math.round((t.amount - acc) * 100) / 100 : Math.round(t.amount * p.pct * 100) / 100;
+      acc += a;
+      if (a <= 0) return;
+      var sc = splitCat(p.v);
+      var nt = { id: j === 0 ? t.id : uid(), name: t.name, amount: a, cat: sc.cat, date: t.date, type: 'expense', grp: grp };
+      if (sc.pk) nt.pk = sc.pk;
+      out.push(nt);
+    });
+    done++;
+  });
+  if (done) { S.transactions = out; saveS(); render(); setTimeout(function(){ toast(done + ' opération' + (done > 1 ? 's' : '') + ' répartie' + (done > 1 ? 's' : '') + ' comme la dernière fois'); }, 5400); }
+};
+window.impConfirm = impConfirm;
+
+// 2c. Réglages : liste des répartitions apprises
+var _rSettingsSplit = rSettings;
+rSettings = function() {
+  var html = _rSettingsSplit();
+  var list = (S.splitRules || []).map(function(r, i){ return { r: r, i: i }; }).filter(function(x){ return x.r.m === S.method; });
+  if (!list.length) return html;
+  var sec = '<div class="set-sec"><h3>Répartitions apprises (' + list.length + ')</h3>' +
+    '<div class="set-is" style="margin-bottom:6px">Quand le libellé contient ces mots, l\'import propose de répartir l\'opération dans ces proportions.</div>' +
+    list.map(function(x) {
+      return '<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--border)">' +
+        '<div style="flex:1;min-width:0"><div style="font-size:13px;font-weight:700">' + esc(x.r.kw) + '</div>' +
+        '<div style="font-size:11px;color:var(--ink2)">' + esc(_splitDesc(x.r)) + '</div></div>' +
+        '<button class="tx-del" onclick="splitRuleDel(' + x.i + ')" title="Oublier">×</button></div>';
+    }).join('') + '</div>';
+  var k = html.indexOf('<div class="set-sec"><h3>Légal</h3>');
+  return k < 0 ? html + sec : html.slice(0, k) + sec + html.slice(k);
+};
+
+</script>
+
+<script>
+// ══════════════════════════════════════════════════════════════════
+// IMPORT : CLASSER VITE LES « NON RECONNU » (23/12/2026)
+// · classer une ligne classe aussi toutes les autres non reconnues du même commerçant
+// · « Tout classer en… » pour le reste, filtre « Seulement les non reconnues »
+// · ✂ répartir une ligne directement dans l'écran d'import (retenu pour les prochaines fois)
+// ══════════════════════════════════════════════════════════════════
+var _impOnlyUnk = false;
+function _impRerender() {
+  var list = document.getElementById('imp-tx-list'), top = list ? list.scrollTop : 0;
+  impRenderTxList();
+  if (list) list.scrollTop = top;
+}
+var _impSetCatBulk = impSetCat;
+impSetCat = function(i, sel) {
+  var r = _imp.rows[i]; if (!r) return;
+  var wasUnk = !r.cat, kw = impNorm(r.name), v = sel.value;
+  _impSetCatBulk(i, sel);
+  if (!wasUnk || !kw) { _impRerender(); return; }
+  var sc = splitCat(v), n = 0;
+  _imp.rows.forEach(function(o, j) {
+    if (j !== i && !o.cat && o.type !== 'income' && impNorm(o.name) === kw) { o.cat = sc.cat; o.pk = sc.pk; n++; }
+  });
+  _impRerender();
+  if (n) { toast('Classé aussi : ' + n + ' autre' + (n > 1 ? 's' : '') + ' ligne' + (n > 1 ? 's' : '') + ' « ' + r.name + ' »'); }
+};
+window.impSetCat = impSetCat;
+function impBulkSet() {
+  var sel = document.getElementById('imp-bulk-sel'); if (!sel || !sel.value) { toast('Choisis une catégorie'); return; }
+  var sc = splitCat(sel.value), n = 0;
+  _imp.rows.forEach(function(o) { if (o.include && !o.cat && o.type !== 'income') { o.cat = sc.cat; o.pk = sc.pk; n++; } });
+  _impRerender(); toast(n + ' ligne' + (n > 1 ? 's' : '') + ' classée' + (n > 1 ? 's' : ''));
+}
+function impToggleOnlyUnk(v) { _impOnlyUnk = v; _impRerender(); }
+
+// ✂ dans l'écran d'import
+function impSplitRow(i) {
+  var r = _imp.rows[i]; if (!r || r.type === 'income') return;
+  var v0 = r.cat ? (r.pk ? r.cat + '::' + r.pk : r.cat) : buckets()[0].key;
+  _split = { imp: i, id: null, total: r.amount, name: r.name, lines: [{ v: v0, a: r.amount }, { v: (buckets()[1] || buckets()[0]).key, a: 0 }] };
+  var m = document.getElementById('modal-split');
+  if (!m) {
+    m = document.createElement('div');
+    m.className = 'modal-bg hidden'; m.id = 'modal-split';
+    m.innerHTML = '<div class="modal" style="max-height:85vh;overflow:auto"><div id="split-body"></div>' +
+      '<div class="modal-btns"><button class="bg" onclick="closeSplitTx()">Annuler</button><button class="bp" onclick="saveSplitTx()">Valider</button></div></div>';
+  }
+  document.body.appendChild(m); // au-dessus de la fenêtre d'import
+  m.style.zIndex = '10001';
+  renderSplitTx();
+  m.classList.remove('hidden');
+}
+var _saveSplitTxBulk = saveSplitTx;
+saveSplitTx = function() {
+  if (!_split || _split.imp === undefined) { _saveSplitTxBulk(); return; }
+  var lines = _split.lines.filter(function(l){ return l.a > 0; });
+  if (lines.length < 2) { toast('⚠ Mets un montant sur au moins 2 lignes'); return; }
+  if (Math.abs(_splitRest()) > 0.005) { toast('⚠ Le total doit faire ' + fmt(_split.total)); return; }
+  var r = _imp.rows[_split.imp], kw = impNorm(_split.name);
+  var rule = { kw: kw, m: S.method, parts: lines.map(function(l){ return { v: l.v, pct: l.a / _split.total }; }) };
+  if (r) { r.split = rule; var sc = splitCat(lines[0].v); r.cat = sc.cat; r.pk = sc.pk; }
+  if (kw.length >= 3) {
+    if (!S.splitRules) S.splitRules = [];
+    S.splitRules = S.splitRules.filter(function(x){ return !(x.m === S.method && x.kw === kw); });
+    S.splitRules.push(rule);
+  }
+  closeSplitTx(); _impRerender();
+  toast('Ligne répartie ✓ (retenu pour les prochaines fois)');
+};
+window.saveSplitTx = saveSplitTx;
+
+var _impRenderBulk = impRenderTxList;
+impRenderTxList = function() {
+  _impRenderBulk();
+  var list = document.getElementById('imp-tx-list'); if (!list) return;
+  // ✂ sur chaque dépense
+  (_imp.rows || []).forEach(function(r, i) {
+    var row = document.getElementById('imp-row-' + i); if (!row) return;
+    if (r.type !== 'income') {
+      var l2 = row.querySelector('.imp-tx-line2');
+      if (l2 && !l2.querySelector('.imp-cut')) {
+        var bt = document.createElement('button');
+        bt.className = 'imp-cut'; bt.type = 'button'; bt.textContent = '✂'; bt.title = 'Répartir sur plusieurs catégories';
+        bt.style.cssText = 'border:1.5px solid var(--border);background:var(--white);border-radius:20px;padding:2px 8px;font-size:12px;cursor:pointer;color:var(--sage);flex-shrink:0';
+        bt.addEventListener('click', function(){ impSplitRow(i); });
+        l2.appendChild(bt);
+      }
+    }
+    if (_impOnlyUnk && (r.cat || !r.include)) row.style.display = 'none';
+  });
+  // Barre « non reconnues »
+  var unk = (_imp.rows || []).filter(function(r){ return r.include && !r.cat && r.type !== 'income'; }).length;
+  var bar = document.getElementById('imp-bulk');
+  if (!bar) { bar = document.createElement('div'); bar.id = 'imp-bulk'; list.parentNode.insertBefore(bar, list); }
+  if (!unk && !_impOnlyUnk) { bar.innerHTML = ''; bar.style.display = 'none'; return; }
+  bar.style.cssText = 'display:block;margin-bottom:8px;padding:9px 10px;background:#FFFAF0;border:1px solid #FBD38D;border-radius:var(--rsm);font-size:12px';
+  bar.innerHTML = (unk
+    ? '<div style="font-weight:700;color:#C05621;margin-bottom:6px">⚠ ' + unk + ' non reconnue' + (unk > 1 ? 's' : '') + '. Classer une ligne classe aussi toutes celles du même commerçant.</div>' +
+      '<div style="display:flex;gap:6px;align-items:center;margin-bottom:8px"><span style="white-space:nowrap">Tout le reste en :</span>' +
+      '<select id="imp-bulk-sel" style="flex:1;min-width:0;max-width:200px;width:auto;padding:5px 8px;font-size:12px;border:1.5px solid var(--border);border-radius:20px;background:var(--white);color:var(--ink);font-weight:700"><option value="">Choisir…</option>' +
+      buckets().map(function(b){ return '<option value="' + b.key + '">' + esc(b.lbl) + '</option>' + pocketsOf(b.key).map(function(p){ return '<option value="' + b.key + '::' + p.id + '">\u00a0\u00a0\u00a0↳ ' + esc(p.name) + '</option>'; }).join(''); }).join('') +
+      '</select><button class="bp" type="button" onclick="impBulkSet()" style="padding:4px 12px;font-size:12px">OK</button></div>'
+    : '<div style="font-weight:700;color:var(--sage);margin-bottom:6px">✓ Tout est classé</div>') +
+    '<label style="display:flex;align-items:center;justify-content:flex-start;gap:6px;cursor:pointer;width:auto;margin:0;font-size:12px;font-weight:600;color:var(--ink);text-transform:none;letter-spacing:0"><input type="checkbox"' + (_impOnlyUnk ? ' checked' : '') + ' onchange="impToggleOnlyUnk(this.checked)" style="accent-color:var(--sage);width:16px;height:16px;margin:0;flex:0 0 auto"><span>Afficher seulement les non reconnues</span></label>';
+};
+window.impRenderTxList = impRenderTxList;
+var _openImpBulk = openImportCsvModal;
+openImportCsvModal = function() { _impOnlyUnk = false; var b = document.getElementById('imp-bulk'); if (b) { b.innerHTML = ''; b.style.display = 'none'; } _openImpBulk(); };
+window.openImportCsvModal = openImportCsvModal;
+
+</script>
+
+<script>
+// ══════════════════════════════════════════════════════════════════
+// RÈGLES PAR COMMERÇANT AVEC SEUIL (23/12/2026)
+// Ex. Magasin U : jusqu'à 30 € → Besoins ; au-dessus → les 30 premiers € en Besoins et le surplus
+// dans une autre catégorie, ou « à classer » (choisi à l'import). Prioritaire sur les règles apprises.
+// S.merchRules = [{ id, kw, m, max, a, mode: 'all' | 'cap', b }]  (b = '' → à classer)
+// ══════════════════════════════════════════════════════════════════
+function merchRuleFor(label) {
+  var n = impNorm(label); if (!n) return null;
+  var words = ' ' + n + ' ', best = null;
+  (S.merchRules || []).forEach(function(r) {
+    if (r.m !== S.method || !r.kw) return;
+    var ok = n.indexOf(r.kw) >= 0 || r.kw.split(' ').every(function(w){ return words.indexOf(' ' + w + ' ') >= 0; });
+    if (ok && (!best || r.kw.length > best.kw.length)) best = r;
+  });
+  return best;
+}
+function _catOk(v) { return !!v && buckets().some(function(b){ return b.key === splitCat(v).cat; }); }
+function merchApply(r) {
+  if (r.type === 'income' || r.internal) return false;
+  var ru = merchRuleFor(r.name);
+  if (!ru || !_catOk(ru.a)) return false;
+  var a = splitCat(ru.a), b = _catOk(ru.b) ? ru.b : '';
+  r.merch = ru; r.split = null;
+  if (r.amount <= ru.max + 0.005) { r.cat = a.cat; r.pk = a.pk; }
+  else if (ru.mode === 'cap') {
+    var rest = Math.round((r.amount - ru.max) * 100) / 100;
+    r.split = { merch: true, parts: [{ v: ru.a, pct: ru.max / r.amount, amt: ru.max }, { v: b, pct: rest / r.amount, amt: rest }] };
+    r.cat = a.cat; r.pk = a.pk;
+  } else if (b) { var sb = splitCat(b); r.cat = sb.cat; r.pk = sb.pk; }
+  else { r.cat = null; r.pk = null; }
+  r.sug = (r.cat || '') + '::' + (r.pk || '');
+  return true;
+}
+var _impGoStep3Merch = impGoStep3;
+impGoStep3 = function() {
+  _impGoStep3Merch();
+  var s3 = document.getElementById('imp-s3');
+  if (!s3 || s3.style.display !== 'block' || !_imp.rows || !_imp.rows.length) return;
+  var n = 0; _imp.rows.forEach(function(r){ if (merchApply(r)) n++; });
+  if (n) impRenderTxList();
+};
+window.impGoStep3 = impGoStep3;
+
+function _merchCatSelect(id, val, withTodo) {
+  return '<select id="' + id + '" style="width:100%;padding:9px 10px;border:1.5px solid var(--border);border-radius:var(--rsm);font-family:\'Nunito\',sans-serif;font-size:13px;background:var(--white);color:var(--ink)">' +
+    (withTodo ? '<option value="">⚠ À classer moi-même</option>' : '') +
+    buckets().map(function(b){ return '<option value="' + b.key + '"' + (b.key === val ? ' selected' : '') + '>' + esc(b.lbl) + '</option>' +
+      pocketsOf(b.key).map(function(p){ var v = b.key + '::' + p.id; return '<option value="' + v + '"' + (v === val ? ' selected' : '') + '>\u00a0\u00a0\u00a0↳ ' + esc(p.name) + '</option>'; }).join(''); }).join('') + '</select>';
+}
+var _merchEdit = null;
+function openMerchRule(id, label) {
+  var r = id ? (S.merchRules || []).find(function(x){ return x.id === id; }) : null;
+  _merchEdit = r ? r.id : null;
+  var m = document.getElementById('modal-merch');
+  if (!m) { m = document.createElement('div'); m.className = 'modal-bg hidden'; m.id = 'modal-merch'; }
+  document.body.appendChild(m); m.style.zIndex = '10001';
+  var inp = 'width:100%;padding:9px 10px;border:1.5px solid var(--border);border-radius:var(--rsm);font-family:\'Nunito\',sans-serif;font-size:13px;box-sizing:border-box';
+  var mode = r ? r.mode : 'cap';
+  m.innerHTML = '<div class="modal" style="max-width:440px;max-height:88vh;overflow:auto">' +
+    '<h3>⚙ Règle pour un commerçant</h3>' +
+    '<p style="font-size:12px">Ex. Magasin U : jusqu\'à 30 € → Besoins. Au-dessus, les 30 premiers € en Besoins et le surplus à classer.</p>' +
+    '<label class="form-lbl">Commerçant (mots du libellé)</label><input type="text" id="mr-kw" value="' + esc(r ? r.kw : (label ? impNorm(label) : '')) + '" placeholder="ex : magasin" style="' + inp + ';margin-bottom:10px">' +
+    '<label class="form-lbl">Montant seuil (€)</label><input type="number" id="mr-max" min="0" step="0.01" value="' + (r ? r.max : '') + '" placeholder="30" style="' + inp + ';margin-bottom:10px">' +
+    '<label class="form-lbl">Jusqu\'à ce montant (inclus)</label>' + _merchCatSelect('mr-a', r ? r.a : buckets()[0].key, false) +
+    '<label class="form-lbl" style="margin-top:12px">Au-dessus du montant</label>' +
+    '<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin:6px 0;cursor:pointer;text-transform:none;letter-spacing:0;font-weight:600"><input type="radio" name="mr-mode" value="cap"' + (mode === 'cap' ? ' checked' : '') + ' style="width:16px;height:16px;margin:2px 0 0;flex:0 0 auto">Le seuil reste dans la catégorie ci-dessus, seul le surplus va dans :</label>' +
+    '<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin:6px 0 8px;cursor:pointer;text-transform:none;letter-spacing:0;font-weight:600"><input type="radio" name="mr-mode" value="all"' + (mode === 'all' ? ' checked' : '') + ' style="width:16px;height:16px;margin:2px 0 0;flex:0 0 auto">Toute la dépense va dans :</label>' +
+    _merchCatSelect('mr-b', r ? r.b : '', true) +
+    '<div class="modal-btns" style="margin-top:14px">' + (r ? '<button class="bg" onclick="delMerchRule(\'' + r.id + '\')" style="color:var(--red);margin-right:auto">Supprimer</button>' : '') +
+    '<button class="bg" onclick="closeMerchRule()">Annuler</button><button class="bp" onclick="saveMerchRule()">Enregistrer</button></div></div>';
+  m.classList.remove('hidden');
+}
+function closeMerchRule() { var m = document.getElementById('modal-merch'); if (m) m.classList.add('hidden'); _merchEdit = null; }
+function _merchReapply() {
+  var s3 = document.getElementById('imp-s3'), mod = document.getElementById('modal-import-csv');
+  if (s3 && s3.style.display === 'block' && mod && !mod.classList.contains('hidden') && _imp.rows) {
+    _imp.rows.forEach(function(r){ if (r.merch && !merchRuleFor(r.name)) { r.merch = null; if (r.split && r.split.merch) r.split = null; } merchApply(r); });
+    if (typeof _impRerender === 'function') _impRerender(); else impRenderTxList();
+  }
+}
+function saveMerchRule() {
+  var kw = impNorm((document.getElementById('mr-kw') || {}).value);
+  var max = _parseNum((document.getElementById('mr-max') || {}).value);
+  var a = (document.getElementById('mr-a') || {}).value, b = (document.getElementById('mr-b') || {}).value || '';
+  var modeEl = document.querySelector('input[name="mr-mode"]:checked'), mode = modeEl ? modeEl.value : 'cap';
+  if (kw.length < 3) { toast('⚠ Mets au moins 3 lettres du nom du commerçant'); return; }
+  if (max === null || max < 0) { toast('⚠ Montant seuil invalide'); return; }
+  if (!S.merchRules) S.merchRules = [];
+  var r = _merchEdit ? S.merchRules.find(function(x){ return x.id === _merchEdit; }) : null;
+  if (!r) { r = { id: uid() }; S.merchRules.push(r); }
+  r.kw = kw; r.m = S.method; r.max = Math.round(max * 100) / 100; r.a = a; r.b = b; r.mode = mode;
+  saveS(); closeMerchRule();
+  var mod = document.getElementById('modal-import-csv');
+  if (mod && !mod.classList.contains('hidden')) _merchReapply(); else render();
+  toast('Règle enregistrée ✓');
+}
+function delMerchRule(id) {
+  S.merchRules = (S.merchRules || []).filter(function(x){ return x.id !== id; });
+  saveS(); closeMerchRule(); render(); toast('Règle supprimée');
+}
+function merchDesc(r) {
+  var below = 'jusqu\'à ' + fmt(r.max) + ' → ' + _splitLbl(r.a);
+  var bl = r.b ? _splitLbl(r.b) : 'à classer';
+  return below + ' · au-dessus : ' + (r.mode === 'cap' ? fmt(r.max) + ' en ' + _splitLbl(r.a) + ', le surplus ' + (r.b ? 'en ' + bl : bl) : 'tout ' + (r.b ? 'en ' + bl : bl));
+}
+
+// Écran d'import : badge de la règle, choix du surplus, bouton ⚙
+var _impRenderMerch = impRenderTxList;
+impRenderTxList = function() {
+  _impRenderMerch();
+  (_imp.rows || []).forEach(function(r, i) {
+    var row = document.getElementById('imp-row-' + i); if (!row) return;
+    if (r.type !== 'income') {
+      var l2 = row.querySelector('.imp-tx-line2');
+      if (l2 && !l2.querySelector('.imp-gear')) {
+        var g = document.createElement('button');
+        g.className = 'imp-gear'; g.type = 'button'; g.textContent = '⚙'; g.title = 'Créer une règle pour ce commerçant (seuil de montant)';
+        g.style.cssText = 'border:1.5px solid var(--border);background:var(--white);border-radius:20px;padding:2px 8px;font-size:12px;cursor:pointer;color:var(--ink2);flex-shrink:0';
+        g.addEventListener('click', function(){ var ru = merchRuleFor(r.name); openMerchRule(ru ? ru.id : null, r.name); });
+        l2.appendChild(g);
+      }
+    }
+    if (!r.merch) return;
+    var old = row.querySelector('.imp-split'); if (old && r.split && r.split.merch) old.remove();
+    if (row.querySelector('.imp-merch')) return;
+    var d = document.createElement('div');
+    d.className = 'imp-merch';
+    d.style.cssText = 'font-size:11px;color:var(--ink2);font-weight:700;margin:4px 0 0 24px;display:flex;flex-wrap:wrap;gap:4px;align-items:center';
+    if (r.split && r.split.merch) {
+      var p0 = r.split.parts[0], p1 = r.split.parts[1];
+      var t = document.createElement('span'); t.textContent = '⚙ ' + fmt(p0.amt) + ' → ' + _splitLbl(p0.v) + ' · surplus ' + fmt(p1.amt) + ' →';
+      d.appendChild(t);
+      var sel = document.createElement('select');
+      sel.innerHTML = '<option value="">⚠ À classer</option>' + buckets().map(function(b){ return '<option value="' + b.key + '">' + esc(b.lbl) + '</option>' + pocketsOf(b.key).map(function(p){ return '<option value="' + b.key + '::' + p.id + '">\u00a0\u00a0↳ ' + esc(p.name) + '</option>'; }).join(''); }).join('');
+      sel.value = p1.v || '';
+      sel.style.cssText = 'font-size:11px;padding:2px 6px;border-radius:20px;font-weight:700;border:1.5px solid ' + (p1.v ? 'var(--sage)' : '#DD6B20') + ';color:' + (p1.v ? 'var(--sage)' : '#C05621') + ';background:' + (p1.v ? 'var(--white)' : '#FFFAF0') + ';max-width:150px';
+      sel.addEventListener('change', function(){ p1.v = sel.value; _impRerender(); });
+      d.appendChild(sel);
+    } else {
+      var t2 = document.createElement('span'); t2.textContent = '⚙ règle « ' + r.merch.kw + ' » (' + (r.amount <= r.merch.max + 0.005 ? '≤ ' : '> ') + fmt(r.merch.max) + ')';
+      d.appendChild(t2);
+    }
+    row.appendChild(d);
+  });
+  // compteur : les surplus à classer comptent comme non reconnus
+  var todo = (_imp.rows || []).filter(function(r){ return r.include && r.split && r.split.merch && !r.split.parts[1].v; }).length;
+  var ic = document.getElementById('imp-import-count');
+  if (ic && todo && ic.textContent.indexOf('surplus') < 0) { ic.textContent += ' · ⚠ ' + todo + ' surplus à classer'; ic.style.color = '#C05621'; }
+};
+window.impRenderTxList = impRenderTxList;
+var _impConfirmMerch = impConfirm;
+impConfirm = function() {
+  var k = (_imp.rows || []).findIndex(function(r){ return r.include && r.split && r.split.merch && !r.split.parts[1].v; });
+  if (k >= 0) {
+    toast('⚠ Choisis la catégorie du surplus (ligne orange « À classer »)');
+    var el = document.getElementById('imp-row-' + k); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    return;
+  }
+  _impConfirmMerch();
+};
+window.impConfirm = impConfirm;
+
+// Réglages : liste des règles commerçant
+var _rSettingsMerch = rSettings;
+rSettings = function() {
+  var html = _rSettingsMerch();
+  var list = (S.merchRules || []).filter(function(r){ return r.m === S.method; });
+  var sec = '<div class="set-sec"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h3 style="margin:0">Règles par commerçant (' + list.length + ')</h3>' +
+    '<button class="bg" onclick="openMerchRule()" style="font-size:11px;padding:4px 9px">＋ Nouvelle règle</button></div>' +
+    '<div class="set-is" style="margin:6px 0">Classe selon le montant : jusqu\'à un seuil dans une catégorie, au-dessus dans une autre, ou le surplus à classer à l\'import.</div>' +
+    (list.length ? list.map(function(r) {
+      return '<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--border)">' +
+        '<div style="flex:1;min-width:0"><div style="font-size:13px;font-weight:700">' + esc(r.kw) + '</div><div style="font-size:11px;color:var(--ink2)">' + esc(merchDesc(r)) + '</div></div>' +
+        '<button class="tx-del" onclick="openMerchRule(\'' + r.id + '\')" title="Modifier" style="color:var(--sage)">✎</button></div>';
+    }).join('') : '<div style="font-size:12px;color:var(--ink3)">Aucune règle. Tu peux aussi en créer une avec le bouton ⚙ d\'une ligne, à l\'import.</div>') + '</div>';
+  var k = html.indexOf('<div class="set-sec"><h3>Légal</h3>');
+  return k < 0 ? html + sec : html.slice(0, k) + sec + html.slice(k);
 };
 
 </script>
